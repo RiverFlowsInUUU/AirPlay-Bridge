@@ -3,6 +3,32 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.59] - 2026-11-28
+
+**中文**
+
+### 修复
+
+- 串流中弹出「检查更新」结果提示时，音频不再中断。
+- 某些已初始化 COM 的线程上访问防火墙规则后，后续 COM 调用不再失败。
+- 安装路径或参数值里含 `--fix-firewall` 等字样时，程序不再被误判为重复启动而跳过单实例检测。
+- 切换默认播放设备时，同名设备不再因枚举顺序被选错；部分驱动上不再因语音角色不跟随而反复判断切换失败。
+- 音频采集设备在运行中失效时，状态标记与实际保持一致，停止采集的等待更短。
+- 畸形 mDNS 响应包不会再把解析位置推过报文边界。
+- 调节窗口不再吞掉同线程其他窗口的退出消息。
+
+**English**
+
+### Fixed
+
+- Audio no longer stops when the update-check result appears during playback.
+- COM calls after a firewall-rule lookup no longer fail on threads where COM was already initialised.
+- A path or argument value containing `--fix-firewall` no longer bypasses the single-instance check.
+- Default playback-device switching no longer picks the wrong device because of enumeration order, and no longer reports failure on drivers that do not follow the communications role.
+- Audio capture state stays consistent after a mid-stream device failure, and stopping capture responds sooner.
+- Malformed mDNS replies can no longer push the parser past the packet boundary.
+- The adjustment window no longer swallows quit messages meant for other windows on the same thread.
+
 ## [1.5.58] - 2026-11-07
 
 **中文**

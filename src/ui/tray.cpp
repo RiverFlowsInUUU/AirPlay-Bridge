@@ -390,15 +390,16 @@ bool TrayIcon::create(const std::string& tooltip) {
     nid.hIcon = d_->current;
     copyWideTrunc(nid.szTip, 128, tooltip);
 
-    // 记住参数，Explorer 重启后要照着重挂
-    g_lastNid = nid;
-    g_haveNid = true;
     if (g_taskbarCreatedMsg == 0)
         g_taskbarCreatedMsg = RegisterWindowMessageW(L"TaskbarCreated");
 
     if (!Shell_NotifyIconW(NIM_ADD, &nid)) {
         // 失败路径必须自己收拾：destroy() 会因为 created==false 直接返回，
         // 把这些资源全漏掉。
+        // ★ 只有 NIM_ADD 成功才记住参数 —— 失败时留着 g_lastNid 是残骸，
+        //   后续维护一旦去掉 g_haveNid 守卫就会拿一份没注册过的 nid 去重挂。
+        //   （2026-11-28 外部审查 P2-10）
+        g_lastNid = NOTIFYICONDATAW{};
         g_haveNid = false;
         if (d_->iconConnected) DestroyIcon(d_->iconConnected);
         if (d_->iconIdle)      DestroyIcon(d_->iconIdle);
@@ -408,6 +409,9 @@ bool TrayIcon::create(const std::string& tooltip) {
         return false;
     }
 
+    // NIM_ADD 成功，记住参数供 Explorer 重启后重挂
+    g_lastNid = nid;
+    g_haveNid = true;
     d_->created = true;
     return true;
 }
@@ -493,8 +497,7 @@ void TrayIcon::showMenu(const std::vector<TrayMenuItem>& menu,
     }
 
     // 菜单一弹出来，主循环就进不去了 —— 先用定时器把音频心跳接上
-    if (g_menuPump && g_menuPumpDepth++ == 0)
-        SetTimer(d_->hwnd, kMenuPumpTimer, kMenuPumpMs, nullptr);
+    beginModalPump();
 
     POINT pt;
     GetCursorPos(&pt);
@@ -522,12 +525,24 @@ void TrayIcon::showMenu(const std::vector<TrayMenuItem>& menu,
     // 和 TrackPopupMenu 期间是同一个机制。
     if (cmd != 0 && cb) cb(cmd);
 
-    if (g_menuPump && --g_menuPumpDepth == 0)
-        KillTimer(d_->hwnd, kMenuPumpTimer);
+    endModalPump();
 }
 
 void TrayIcon::setMenuPump(std::function<void()> pump) {
     g_menuPump = std::move(pump);
+}
+
+void TrayIcon::beginModalPump() {
+    if (!d_ || !d_->hwnd || !g_menuPump) return;
+    if (g_menuPumpDepth == 0)
+        SetTimer(d_->hwnd, kMenuPumpTimer, kMenuPumpMs, nullptr);
+    ++g_menuPumpDepth;
+}
+
+void TrayIcon::endModalPump() {
+    if (!d_ || !d_->hwnd || !g_menuPump) return;
+    if (g_menuPumpDepth > 0 && --g_menuPumpDepth == 0)
+        KillTimer(d_->hwnd, kMenuPumpTimer);
 }
 
 void TrayIcon::setQuitRequest(std::function<void()> cb) {

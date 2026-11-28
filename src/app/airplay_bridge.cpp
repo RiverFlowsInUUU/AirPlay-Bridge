@@ -26,6 +26,7 @@
 #include "version.h"
 #include "capture_health.h"
 #include "tooltip_text.h"
+#include "oneshot_args.h"
 #include "capture_watchdog.h"
 #include "wasapi_capture.h"
 #include "resampler.h"
@@ -627,27 +628,16 @@ int promptUser(const wchar_t* text, const wchar_t* title, UINT flags) {
 // 这些参数只做一次性动作，不起托盘、不进主循环、不碰接收端，
 // 与「同时跑两个实例会互相抢接收端」是两回事。
 // ⚠️ 不要往里加 --last 或任何正常启动参数。
+// 参数精确比对的实现在 oneshot_args.h（纯函数，单独有单测）。
+// 这里只负责把 Win32 原始命令行切成 argv，再交给它判定。
 bool isOneShotToolArg() {
-    const wchar_t* cmd = GetCommandLineW();
-    if (!cmd) return false;
-    static const wchar_t* kTools[] = {
-        L"--fix-firewall",
-        L"--clean-firewall-rules",
-        L"--uninstall-cleanup",
-        L"--audio-devices",
-        // ⚠️ 不要加 --console。
-        //
-        // 它不是一次性工具参数 —— 它会起引擎、去连接收端（只是不显示托盘）。
-        // 放进来就等于允许两个实例同时抢同一个接收端，表现为互相踢、
-        // 声音反复中断。这跟本函数注释里那条「不碰接收端」直接冲突。
-    };
-    for (const wchar_t* t : kTools) {
-        if (wcsstr(cmd, t)) {
-            logLine("单实例检测: 一次性工具调用，豁免检测");
-            return true;
-        }
-    }
-    return false;
+    int argc = 0;
+    wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (!argv) return false;
+    const bool oneShot = isOneShotToolArgIn(argc, argv);
+    LocalFree(argv);
+    if (oneShot) logLine("单实例检测: 一次性工具调用，豁免检测");
+    return oneShot;
 }
 
 bool anotherInstanceIsRunning() {
@@ -785,8 +775,13 @@ std::string netshAddRuleArgs(bool useFullNetshPath) {
 void forEachFirewallRule(const std::function<bool(INetFwRule*)>& fn) {
     // 已初始化过 COM 时不重复初始化（RPC_E_CHANGED_MODE 说明本线程
     // 已是别的 apartment，此时 CoInitializeEx 返回该值但 COM 是可用的）。
+    //
+    // ★ 只有 SUCCEEDED(hrInit) 才计入本次的初始化配对 —— RPC_E_CHANGED_MODE
+    //   表示本次调用**没有**增加引用计数，若也去 CoUninitialize() 就会把
+    //   调用方自己的 COM 生命周期提前释放，后续 COM 调用 CO_E_NOTINITIALIZED。
+    //   （2026-11-28 外部审查 P1-2）
     HRESULT hrInit = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    const bool needUninit = SUCCEEDED(hrInit) || hrInit == RPC_E_CHANGED_MODE;
+    const bool needUninit = SUCCEEDED(hrInit);
 
     INetFwPolicy2* policy = nullptr;
     INetFwRules* rules = nullptr;
@@ -1174,9 +1169,17 @@ bool setAutoStart(bool enable);   // 前置声明：卸载清理要用
 // （2026-10-23 外部审查 P2-5，2026-10-24 修）
 bool waitProcessPumping(HANDLE proc, DWORD totalMs) {
     const DWORD kStep = 100;
-    DWORD elapsed = 0;
+    // ★ 用墙钟 deadline 而不是累计 slice：DispatchMessageW 里若进了模态窗
+    //   或长回调，那段时间原来完全不计入 elapsed，20 秒上限会被突破。
+    //   （2026-11-28 外部审查 P2-8）
+    // 用 GetTickCount64 而非 steadyNowMs：后者定义在本函数之后，
+    // 而且两者都是单调时钟，墙钟 deadline 语义一致。
+    const ULONGLONG deadline = GetTickCount64() + static_cast<ULONGLONG>(totalMs);
     for (;;) {
-        const DWORD slice = (totalMs - elapsed < kStep) ? (totalMs - elapsed) : kStep;
+        const ULONGLONG now = GetTickCount64();
+        if (now >= deadline) return false;       // 墙钟超时，不等了
+        const long long left = static_cast<long long>(deadline - now);
+        const DWORD slice = static_cast<DWORD>((std::min)(left, static_cast<long long>(kStep)));
         const DWORD r = WaitForSingleObject(proc, slice);
         if (r == WAIT_OBJECT_0) return true;      // 结束了
         if (r != WAIT_TIMEOUT) return false;      // 句柄异常
@@ -1201,9 +1204,6 @@ bool waitProcessPumping(HANDLE proc, DWORD totalMs) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
-
-        elapsed += slice;
-        if (elapsed >= totalMs) return false;     // 超时，不等了
     }
 }
 
@@ -4973,7 +4973,12 @@ int main(int argc, char** argv) {
         // 检查更新的结果回来了就弹窗。
         // 不在网络线程里弹 —— MessageBox 是模态的，在非 UI 线程上弹
         // 没有正确的父窗口和消息泵，容易出怪问题。
+        //
+        // ★ 弹窗期间主循环停摆，必须接上和菜单同一条心跳定时器，否则
+        //   RTP 无人推、用户还没点确认声音就已经断了。
+        //   （2026-11-28 外部审查 P1-1）
         if (g_updateReady.load()) {
+            fxchain::ModalPumpGuard updatePump(tray);
             g_updateReady.store(false);
             UpdateResult r;
             {

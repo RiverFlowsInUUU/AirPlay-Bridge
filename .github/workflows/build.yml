@@ -42,12 +42,7 @@ jobs:
             if ! grep -qF -- "$want" "$P"; then
               echo "::error::补丁里缺少片段：$want —— patches/ 已陈旧"; fail=1
             fi
-          done <<'MARKERS'
-               stream.emplace_back("latencyMax", Value::integer(88200));
-               stream.emplace_back("latencyMin", Value::integer(11025));
-          +    void setLatencyMs(int ms) {
-          +        ap2_->eventIn  = hkdfSha512("Events-Salt",
-          MARKERS
+          done < <(grep -v '^#' tools/patch-markers.txt | grep -v '^$')
           [ "$fail" -ne 0 ] && exit 1
           cd third_party/airplay2-sender-cpp
           git apply --check "../../$P" && git apply "../../$P"

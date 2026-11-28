@@ -54,12 +54,7 @@ jobs:
               echo "::error::补丁里缺少片段：$want —— patches/ 已陈旧，与 third_party/ 工作区不一致"
               fail=1
             fi
-          done <<'MARKERS'
-               stream.emplace_back("latencyMax", Value::integer(88200));
-               stream.emplace_back("latencyMin", Value::integer(11025));
-          +    void setLatencyMs(int ms) {
-          +        ap2_->eventIn  = hkdfSha512("Events-Salt",
-          MARKERS
+          done < <(grep -v '^#' tools/patch-markers.txt | grep -v '^$')
           if [ "$fail" -ne 0 ]; then
             echo "重新生成：cd third_party/airplay2-sender-cpp && git diff > ../../patches/upstream-airplay2-sender-cpp.patch"
             exit 1

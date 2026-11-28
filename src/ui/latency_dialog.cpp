@@ -591,8 +591,17 @@ int showSliderDialog(const SliderDialogSpec& spec, int currentValue) {
     SetFocus(hwnd);
 
     MSG msg;
-    while (GetMessageW(&msg, nullptr, 0, 0)) {
-        if (msg.message == WM_QUIT) break;
+    // ★ GetMessageW(nullptr, ...) 会取**整个线程**的消息，WM_QUIT 会让
+    //   它直接返回 FALSE 而被这里吞掉 —— 同线程其他窗口请求退出就丢了。
+    //   收到 WM_QUIT 时重新投递一次，交还给外层消息循环。
+    //   （2026-11-28 外部审查 P2-11）
+    for (;;) {
+        const BOOL got = GetMessageW(&msg, nullptr, 0, 0);
+        if (got == -1) break;              // 取消息出错
+        if (got == 0) {                    // WM_QUIT 被本节流取出
+            PostQuitMessage(static_cast<int>(msg.wParam));
+            break;
+        }
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }

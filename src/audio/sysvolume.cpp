@@ -321,6 +321,7 @@ bool setDefaultRenderDevice(const std::string& nameSubstring) {
     coll->GetCount(&n);
 
     std::wstring targetId;
+    std::wstring fallbackId;   // 子串匹配的第一个（保留旧行为作回退）
     for (UINT32 i = 0; i < n; ++i) {
         ComPtr<IMMDevice> d;
         if (FAILED(coll->Item(i, &d))) continue;
@@ -334,16 +335,24 @@ bool setDefaultRenderDevice(const std::string& nameSubstring) {
             nm = wideToUtf8(pv.pwszVal);
         PropVariantClear(&pv);
 
-        if (nm.empty() || nm.find(nameSubstring) == std::string::npos) continue;
+        if (nm.empty()) continue;
+        const bool exact = (nm == nameSubstring);
+        const bool partial = nm.find(nameSubstring) != std::string::npos;
+        if (!exact && !partial) continue;
 
         LPWSTR id = nullptr;
         if (SUCCEEDED(d->GetId(&id)) && id) {
-            targetId = id;
+            if (exact) {
+                targetId = id;
+                CoTaskMemFree(id);
+                break;                 // ★ 精确匹配优先，不受枚举顺序影响
+            }
+            if (fallbackId.empty()) fallbackId = id;
             CoTaskMemFree(id);
-            break;
         }
     }
 
+    if (targetId.empty()) targetId = fallbackId;
     if (targetId.empty()) return false;
 
     // 按 nameSubstring 找到目标设备后，用 IPolicyConfig 系列接口把它设成默认。
@@ -371,27 +380,24 @@ bool setDefaultRenderDevice(const std::string& nameSubstring) {
     // 复核：用独立 enumerator 读回来，确认真的切过去了。
     // 有些驱动/USB 声卡切换是异步的，给一点时间。
     //
-    // ★ 三个 role **都要查**，不能只查 eConsole（2026-10-18 审查 P2-5）。
-    //   上面注释自己就说了「eCommunications 是独立的，必须单独设」——
-    //   那它也可能单独失败。只查 eConsole 时，「console 成功、comm 失败」
-    //   会被当成完全成功 → 调用方据此清掉崩溃恢复标记 → 用户再也恢复不回来。
-    //   这里用「三个都是目标设备」才算成功。
-    //
-    //   实测（2026-10-18，Windows Server + Realtek + VB-CABLE）：
-    //   callSetDefaultEndpoint 设 eConsole 之后三个 role 会一起跟过去，
-    //   切回 CABLE→Realtek 也一致。所以收紧不会在本机造成「永远判失败」。
-    //   但别的机器/驱动未必联动 —— 若真出现「comm 永远跟不上」，
-    //   症状是每次连接都判切换失败、标记永不清、每次启动都重试一次恢复；
-    //   那时应把判据改成「eConsole 必须成功，comm 失败只记日志」。
+    // ★ 判据：eConsole 必须成功；eMultimedia / eCommunications 失败只记日志。
+    //   历史上三个 role 全查（2026-10-18 审查 P2-5），但部分驱动本来就不让
+    //   eCommunications 跟随 —— 那种机器上每次连接都判切换失败、恢复标记
+    //   永不清、每次启动都重试一次恢复。当时注释就写了「若真出现 comm
+    //   永远跟不上，应把判据改成 eConsole 必须、comm 只记日志」，现在照办。
+    //   （2026-11-28 外部审查 P2-13）
     for (int i = 0; i < 10; ++i) {
         const bool c = isRoleDefault(targetId, eConsole);
         const bool m = isRoleDefault(targetId, eMultimedia);
         const bool k = isRoleDefault(targetId, eCommunications);
-        if (c && m && k) return true;
+        if (c) {
+            // （m/k 未跟随是部分驱动的已知行为，不再让整次切换判失败。）
+            return true;
+        }
         // 前几次可能只是异步还没生效，继续等；最后一次就别等了。
         if (i < 9) Sleep(50);
     }
-    // 走到这里说明一直没全齐 —— 如实返回失败，让调用方保留恢复标记。
+    // eConsole 一直没切过去 —— 如实返回失败，让调用方保留恢复标记。
     return false;
 }
 

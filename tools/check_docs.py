@@ -468,14 +468,22 @@ if _mx:
         _claims.append((_m.group(1), _m.group(2), "散文式"))
     if not _claims:
         fail("抽头数说明", "resampler.h 里找不到任何一种抽头数声明")
+    elif not _mn:
+        fail("抽头数说明", "resampler.h 里找不到 kQualityMinTaps，无法核对下限")
     else:
-        _bad = [(a, b, t) for (a, b, t) in _claims if b != _mx.group(1)]
+        # ★ 上下限都要比。原来只看上限 b，下限 a 被改坏也不会被发现 ——
+        #   和「改了会变的事实必须可检查」这条约束自相矛盾。
+        #   （2026-11-28 外部审查 P2-18）
+        _bad = [(a, b, t) for (a, b, t) in _claims
+                if a != _mn.group(1) or b != _mx.group(1)]
         if _bad:
             fail("抽头数说明",
-                 "%s" % "; ".join("%s 写 %s..%s，kQualityMaxTaps 实际 %s"
-                                  % (t, a, b, _mx.group(1)) for a, b, t in _bad))
+                 "%s" % "; ".join("%s 写 %s..%s，实际 %s..%s"
+                                  % (t, a, b, _mn.group(1), _mx.group(1))
+                                  for a, b, t in _bad))
         else:
-            ok("抽头数说明", "%d 处声明一致（上限 %s）" % (len(_claims), _mx.group(1)))
+            ok("抽头数说明", "%d 处声明一致（%s..%s）"
+               % (len(_claims), _mn.group(1), _mx.group(1)))
 
 # -------------------------------------------------- ⑩ i18n 死词条（零引用）
 
@@ -494,11 +502,16 @@ _blob_parts = []
 #   当前 117 条零死词条是"恰好没踩到"，不是"踩不到"。
 #   （2026-10-18 第三轮外部审查指出。）
 _srclist = []
-for _root, _dirs, _files in os.walk("src"):
+# ★ os.walk 必须基于 ROOT，不能依赖 CWD 恰好是仓库根。
+#   从别处执行时裸 "src" 会返回空 → 所有词条被误判零引用（假 FAIL）。
+#   （2026-11-28 外部审查 P2-17）
+for _root, _dirs, _files in os.walk(os.path.join(ROOT, "src")):
     for _f in sorted(_files):
         if not _f.endswith((".cpp", ".h")):
             continue
-        _rel = os.path.join(_root, _f).replace(os.sep, "/")
+        # _root 是绝对路径（基于 ROOT），read() 会自己拼 ROOT，
+        # 所以这里必须先剥掉 ROOT 前缀，否则变成 ROOT/ROOT/src/...。
+        _rel = os.path.relpath(os.path.join(_root, _f), ROOT).replace(os.sep, "/")
         if _rel.endswith("i18n.cpp"):
             continue
         _srclist.append(_rel)
@@ -600,13 +613,15 @@ _INJECT_MARKS = ["TX-VERIFY", "TX-COUNT", "TX-bisect", "BUG-INJECT",
 _hits = []
 for _dir in ("src", "third_party/airplay2-sender-cpp/src",
              "third_party/airplay2-sender-cpp/test"):
-    for _root, _dirs, _files in os.walk(_dir):
+    # 同样基于 ROOT：裸相对路径在本脚本从别处执行时会静默扫到空目录，
+    # 于是「无注入残留」变成假 OK。（2026-11-28 外部审查 P2-17）
+    for _root, _dirs, _files in os.walk(os.path.join(ROOT, _dir)):
         for _f in _files:
             if not _f.endswith((".cpp", ".h")):
                 continue
-            _full = os.path.join(_root, _f).replace(os.sep, "/")
+            _full = os.path.relpath(os.path.join(_root, _f), ROOT).replace(os.sep, "/")
             try:
-                _txt = io.open(_full, encoding="utf-8", errors="replace").read()
+                _txt = io.open(os.path.join(ROOT, _full), encoding="utf-8", errors="replace").read()
             except OSError:
                 continue
             for _m in _INJECT_MARKS:

@@ -530,6 +530,11 @@ void WasapiCapture::run(const AudioChunkCallback& cb) {
                         // 退出前显式停流：client->Release() 虽然隐式会停，
                         // 但显式 Stop 让「线程退出 = 流已停」不变量成立（P3-3）。
                         if (dc->client) dc->client->Stop();
+                        // ★ 同步清 running：pull() 只在设备失效的两个错误码上
+                        //   会自己清，其他错误码不经那条路，不清就留下
+                        //   「线程已退、running 还是 true」的自相矛盾状态。
+                        //   （2026-11-28 外部审查 P2-5）
+                        dc->running.store(false);
                         return;                        // 本设备线程退出，别空转
                     }
                     ++dc->starved;
@@ -615,7 +620,14 @@ void WasapiCapture::stop() {
     stopRequested_.store(true);
     running_.store(false);
     if (impl_) {
-        for (auto& d : impl_->devices) d->running.store(false);
+        for (auto& d : impl_->devices) {
+            d->running.store(false);
+            // ★ 唤醒 WaitForSingleObject，让 worker 立即走退出路径。
+            //   原来只靠 200ms 超时轮询；设备失效时 client->Stop() 可能卡住，
+            //   加上事件唤醒可以把 join 的等待缩到最短。
+            //   （2026-11-28 外部审查 P2-5）
+            if (d->event) SetEvent(d->event);
+        }
     }
 }
 

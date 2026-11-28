@@ -177,7 +177,16 @@ bool queryOne(SOCKET s, const std::string& ip, AirPlayDevice& out, uint32_t wait
         uint16_t ns = r16(buf + 8);
         uint16_t ar = r16(buf + 10);
 
-        for (uint16_t i = 0; i < qd; ++i) { readName(buf, got, pos); pos += 4; }
+        // ★ readName 自身有边界保护，但跳过 QTYPE/QCLASS 的 pos += 4
+        //   没有检查。畸形包（qd 很大、问题区截断）会把 pos 推过 got：
+        //   当前 Answer 循环入口的 pos+10<=got 会挡住越界读，表现为漏解析；
+        //   但这是巧合式的防护，后续维护一改就可能真越界。
+        //   显式在这里钉死边界。（2026-11-28 外部审查 P0-4）
+        for (uint16_t i = 0; i < qd; ++i) {
+            readName(buf, got, pos);
+            if (pos + 4 > static_cast<size_t>(got)) break;        // 截断包，丢弃这一个
+            pos += 4;
+        }
 
         const size_t total = static_cast<size_t>(an) + ns + ar;
         for (size_t i = 0; i < total && pos + 10 <= static_cast<size_t>(got); ++i) {
