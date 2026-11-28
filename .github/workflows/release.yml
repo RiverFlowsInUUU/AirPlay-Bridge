@@ -47,14 +47,16 @@ jobs:
           fi
 
           echo "── 防陈旧：补丁里必须含有工作区当前实现的标志行 ──"
+          test -s tools/patch-markers.txt || { echo "::error::tools/patch-markers.txt 缺失或为空"; exit 1; }
           fail=0
-          while IFS= read -r want; do
+          while IFS= read -r want || [ -n "$want" ]; do
+            [[ "$want" =~ ^[[:space:]]*# ]] && continue
             [ -z "$want" ] && continue
             if ! grep -qF -- "$want" "$P"; then
               echo "::error::补丁里缺少片段：$want —— patches/ 已陈旧，与 third_party/ 工作区不一致"
               fail=1
             fi
-          done < <(grep -v '^#' tools/patch-markers.txt | grep -v '^$')
+          done < tools/patch-markers.txt
           if [ "$fail" -ne 0 ]; then
             echo "重新生成：cd third_party/airplay2-sender-cpp && git diff > ../../patches/upstream-airplay2-sender-cpp.patch"
             exit 1
@@ -200,14 +202,10 @@ jobs:
             END { for (i = 1; i <= outn; ++i) print out[i] }
           ' CHANGELOG.md > release-notes.md
           if [ ! -s release-notes.md ]; then
-            # tag 发布时正文为空 = 用户看到的 release 只有一堆校验和。
-            # 手动触发（试打包）可容忍，正式 tag 必须挡下。
-            # （2026-10-31 外部审查 P2-8。）
-            if [ "$GITHUB_REF_TYPE" = "tag" ]; then
-              echo "::error::CHANGELOG.md 里没有 v$V 那一节 —— 发版前必须先写发布说明"
-              exit 1
-            fi
-            echo "::warning::CHANGELOG.md 里没找到 v$V 那一节，发布说明会为空"
+            # 手动试打包和正式 tag 都必须是完整产物：空 release-notes.md
+            # 既不能作为发布正文，也会让 artifact 看起来像已完成发布。
+            echo "::error::CHANGELOG.md 里没有 v$V 那一节 —— 发版前必须先写发布说明"
+            exit 1
           fi
           echo "--- 本版说明 ---"; cat release-notes.md
 
@@ -279,3 +277,4 @@ jobs:
           body_path: release-notes.md
           files: |
             dist/AirPlay-Bridge-Setup-v*.exe
+          fail_on_unmatched_files: true

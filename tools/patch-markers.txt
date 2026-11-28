@@ -5,7 +5,7 @@
 # 新增关键实现时在这里加一行，三处自动生效 —— 别再各写一份清单。
 # （2026-11-28 外部审查 P2-14）
 #
-# 空行和以 # 开头的行会被 workflow 忽略。
+# 空行和以 # 开头（允许前导空白）的行会被 workflow 忽略。
      stream.emplace_back("latencyMax", Value::integer(88200));
      stream.emplace_back("latencyMin", Value::integer(11025));
 +    void setLatencyMs(int ms) {

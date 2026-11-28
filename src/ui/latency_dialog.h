@@ -7,6 +7,14 @@
 
 #pragma once
 
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
 #include <string>
 
 namespace fxchain {
@@ -36,24 +44,24 @@ struct SliderDialogSpec {
 
 // 弹出滑块窗口（模态）。
 // 返回用户确认的数值；取消则返回 -1。
-int showSliderDialog(const SliderDialogSpec& spec, int currentValue);
+int showSliderDialog(const SliderDialogSpec& spec, int currentValue, HWND owner = nullptr);
 
 // 便捷封装：延迟调节（100-300ms 无极滑块）。
 //
 // ★ 原注释写 60-1000ms —— 那是很早以前的区间，早就收窄了。
 //   当前值是 spec.minValue/maxValue = 100/300（见 latency_dialog.cpp）。
 //   （2026-10-23 外部审查 P3，2026-10-24 改正）
-int showLatencyDialog(int currentMs);
+int showLatencyDialog(int currentMs, HWND owner = nullptr);
 
 // 便捷封装：音量调节（0-100%）
-int showVolumeDialog(int currentPct);
+int showVolumeDialog(int currentPct, HWND owner = nullptr);
 
 // 便捷封装：重采样质量（0-100）
-int showQualityDialog(int currentLevel);
+int showQualityDialog(int currentLevel, HWND owner = nullptr);
 
 // 便捷封装：无声音时待机时长（0-3000，单位十分之一秒，即 0-300 秒）。
 // 返回新的十分之一秒值；取消返回 -1。
-int showStandbyDialog(int currentTenths);
+int showStandbyDialog(int currentTenths, HWND owner = nullptr);
 
 // 音质档位名（快速 / 标准 / 高 / 极高 / 至臻）—— 与实现一致，最低档是「快速」不是「关闭」。
 // 菜单和滑块共用，保证两边显示一致。

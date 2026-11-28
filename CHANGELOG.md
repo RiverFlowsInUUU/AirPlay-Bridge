@@ -3,6 +3,32 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.60] - 2026-11-28
+
+**中文**
+
+### 修复
+
+- 接收端不可用或连接失败时，本机扬声器不再长时间无声。
+- 检查更新后立即退出程序，不再偶发崩溃。
+- 防火墙诊断可识别禁用、非 UDP 或非允许规则。
+- 指定采集设备后，静音待机仍能从同一设备唤醒。
+- 调节滑块时不能再操作托盘，避免重复连接或窗口嵌套。
+- 默认播放设备名称相似时，不再误选第一个匹配项。
+- 日志文件被其他程序占用时不再无限增长。
+
+**English**
+
+### Fixed
+
+- PC speakers no longer stay silent for an extended period when the receiver is unavailable or a connection fails.
+- Exiting immediately after checking for updates no longer causes an occasional crash.
+- Firewall diagnostics now recognise disabled, non-UDP, or non-allow rules.
+- Standby wake-up uses the selected capture device after a custom endpoint is chosen.
+- The tray cannot be operated while a slider dialog is open, preventing duplicate connections or nested dialogs.
+- Similar playback-device names no longer cause the first partial match to be selected.
+- Log files no longer grow without limit while held open by another program.
+
 ## [1.5.59] - 2026-11-28
 
 **中文**

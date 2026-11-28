@@ -15,12 +15,15 @@ on:
   push:
     paths:
       - 'patches/**'
+      - 'tools/patch-markers.txt'
       - '.gitmodules'
       - '.github/workflows/check-patch.yml'
   pull_request:
     paths:
       - 'patches/**'
+      - 'tools/patch-markers.txt'
       - '.gitmodules'
+      - '.github/workflows/check-patch.yml'
   # 每周一早上跑一次，主动发现上游变动
   schedule:
     - cron: '0 1 * * 1'
@@ -69,14 +72,16 @@ jobs:
       # 改补丁里的关键实现时，同步更新下面这份清单。
       - name: 确认补丁内容与工作区一致（防陈旧）
         run: |
+          test -s tools/patch-markers.txt || { echo "::error::tools/patch-markers.txt 缺失或为空"; exit 1; }
           fail=0
-          while IFS= read -r want; do
+          while IFS= read -r want || [ -n "$want" ]; do
+            [[ "$want" =~ ^[[:space:]]*# ]] && continue
             [ -z "$want" ] && continue
             if ! grep -qF -- "$want" patches/upstream-airplay2-sender-cpp.patch; then
               echo "::error::补丁里缺少片段：$want —— patches/ 已陈旧，与 third_party/ 工作区不一致"
               fail=1
             fi
-          done < <(grep -v '^#' tools/patch-markers.txt | grep -v '^$')
+          done < tools/patch-markers.txt
           if [ "$fail" -ne 0 ]; then
             echo "重新生成：cd third_party/airplay2-sender-cpp && git diff > ../../patches/upstream-airplay2-sender-cpp.patch"
             exit 1

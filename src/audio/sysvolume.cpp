@@ -321,7 +321,8 @@ bool setDefaultRenderDevice(const std::string& nameSubstring) {
     coll->GetCount(&n);
 
     std::wstring targetId;
-    std::wstring fallbackId;   // 子串匹配的第一个（保留旧行为作回退）
+    std::wstring fallbackId;   // 唯一的子串匹配项（保留旧行为作回退）
+    size_t partialMatches = 0;
     for (UINT32 i = 0; i < n; ++i) {
         ComPtr<IMMDevice> d;
         if (FAILED(coll->Item(i, &d))) continue;
@@ -348,11 +349,17 @@ bool setDefaultRenderDevice(const std::string& nameSubstring) {
                 break;                 // ★ 精确匹配优先，不受枚举顺序影响
             }
             if (fallbackId.empty()) fallbackId = id;
+            ++partialMatches;
             CoTaskMemFree(id);
         }
     }
 
-    if (targetId.empty()) targetId = fallbackId;
+    if (targetId.empty()) {
+        // 没有精确匹配时，只在子串候选唯一才回退。多个相似名字（例如
+        // CABLE Input / CABLE Input (Legacy)）继续选第一个会把用户切错设备。
+        if (partialMatches != 1) return false;
+        targetId = fallbackId;
+    }
     if (targetId.empty()) return false;
 
     // 按 nameSubstring 找到目标设备后，用 IPolicyConfig 系列接口把它设成默认。
@@ -380,20 +387,14 @@ bool setDefaultRenderDevice(const std::string& nameSubstring) {
     // 复核：用独立 enumerator 读回来，确认真的切过去了。
     // 有些驱动/USB 声卡切换是异步的，给一点时间。
     //
-    // ★ 判据：eConsole 必须成功；eMultimedia / eCommunications 失败只记日志。
+    // ★ 判据：eConsole 必须成功；eMultimedia / eCommunications 不阻止成功。
     //   历史上三个 role 全查（2026-10-18 审查 P2-5），但部分驱动本来就不让
     //   eCommunications 跟随 —— 那种机器上每次连接都判切换失败、恢复标记
-    //   永不清、每次启动都重试一次恢复。当时注释就写了「若真出现 comm
-    //   永远跟不上，应把判据改成 eConsole 必须、comm 只记日志」，现在照办。
+    //   永不清、每次启动都重试一次恢复。因此这里只复核实际决定系统默认输出的
+    //   eConsole；另外两个角色仍会尝试设置，但不作为成功前提。
     //   （2026-11-28 外部审查 P2-13）
     for (int i = 0; i < 10; ++i) {
-        const bool c = isRoleDefault(targetId, eConsole);
-        const bool m = isRoleDefault(targetId, eMultimedia);
-        const bool k = isRoleDefault(targetId, eCommunications);
-        if (c) {
-            // （m/k 未跟随是部分驱动的已知行为，不再让整次切换判失败。）
-            return true;
-        }
+        if (isRoleDefault(targetId, eConsole)) return true;
         // 前几次可能只是异步还没生效，继续等；最后一次就别等了。
         if (i < 9) Sleep(50);
     }

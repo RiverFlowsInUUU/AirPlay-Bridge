@@ -350,6 +350,8 @@ TrayIcon::~TrayIcon() {
 
 bool TrayIcon::valid() const { return d_ && d_->created; }
 
+HWND TrayIcon::handle() const { return d_ ? d_->hwnd : nullptr; }
+
 bool TrayIcon::create(const std::string& tooltip) {
     if (!d_) return false;
 
@@ -540,7 +542,9 @@ void TrayIcon::beginModalPump() {
 }
 
 void TrayIcon::endModalPump() {
-    if (!d_ || !d_->hwnd || !g_menuPump) return;
+    if (!d_ || !d_->hwnd) return;
+    // end 不能因 pump 回调已被清空而提前返回：begin 时创建的 timer/depth
+    // 必须无条件配平，否则会留下永久心跳或让后续模态永远不再启动。
     if (g_menuPumpDepth > 0 && --g_menuPumpDepth == 0)
         KillTimer(d_->hwnd, kMenuPumpTimer);
 }

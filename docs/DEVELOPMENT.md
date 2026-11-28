@@ -156,8 +156,9 @@ netsh advfirewall firewall delete rule name="APB-BLOCK-TEST"
 | `--quiet` | 配合上面几个用：不弹提示框，只写日志 |
 | `--volume <n>` | 直设音量百分比 |
 
-`--fix-firewall` / `--clean-firewall-rules` / `--uninstall-cleanup` / `--audio-devices` /
-`--console` **豁免单实例检测** —— 否则安装在程序正开着时会静默失败。
+`--fix-firewall` / `--clean-firewall-rules` / `--uninstall-cleanup` / `--audio-devices`
+**豁免单实例检测** —— 否则安装在程序正开着时会静默失败。
+`--console` 会真正连接接收端，**不豁免**，避免两个实例互相踢。
 
 ```bash
 airplay_bridge --audio-devices             列出音频设备及缓冲参数
@@ -208,8 +209,9 @@ git tag vX.Y.Z && git push origin vX.Y.Z
 它会从 `CMakeLists.txt` 读版本号、用 Inno 打安装包、建 release。
 
 **★ 改过 `installer/*.iss` 或 `.github/workflows/` 时，先手动触发一次再打 tag。**
-手动触发（`workflow_dispatch`）**只出产物、不建 release**，就是为这个留的：
-它是这两类文件唯一能"提前验证"的途径，而它们本地编译不了 ——
+手动触发（`workflow_dispatch`）**只出产物、不建 release**，就是为这个留的；
+它同样要求版本号与 CHANGELOG 完整，避免产出空发布说明。它是这两类文件
+唯一能"提前验证"的途径，而它们本地编译不了 ——
 `.iss` 要 Inno Setup、workflow 只有 GitHub 认。
 
 凭记忆写错一个字段名，CI 会在打包步骤中止，`publish` job 被 skip，

@@ -531,7 +531,9 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 if (st->fSmall) DeleteObject(st->fSmall);
                 st->fValue = st->fGrade = st->fSmall = nullptr;
             }
-            PostQuitMessage(0);
+            // 正常关闭不投递 WM_QUIT：外层是 PeekMessage(hwnd) 的托盘循环，
+            // 线程级 WM_QUIT 不会被它消费，反而会打断下一次菜单/滑块。
+            // 调用方在 DispatchMessage 后用 !IsWindow(hwnd) 结束本次模态循环。
             return 0;
 
         default:
@@ -542,7 +544,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 } // namespace
 
-int showSliderDialog(const SliderDialogSpec& spec, int currentValue) {
+int showSliderDialog(const SliderDialogSpec& spec, int currentValue, HWND owner) {
     DialogState st;
     st.spec = &spec;
     // 超出范围夹到边界，不要退回最小值 ——
@@ -583,29 +585,34 @@ int showSliderDialog(const SliderDialogSpec& spec, int currentValue) {
         CLASS, title.c_str(),
         WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
         x0, y0, W, H,
-        nullptr, nullptr, hInst, &st);
+        owner, nullptr, hInst, &st);
     if (!hwnd) return -1;
 
+    // 滑块是模态窗口：禁用托盘 owner，避免用户在调节时再次打开菜单、
+    // 切换采集设备或递归弹出另一个滑块。WM_TIMER 心跳仍会派发给 owner。
+    const BOOL ownerWasEnabled = owner ? IsWindowEnabled(owner) : FALSE;
+    if (owner) EnableWindow(owner, FALSE);
     darkmode::applyToWindow(hwnd, darkmode::isDark());
     SetForegroundWindow(hwnd);
     SetFocus(hwnd);
 
     MSG msg;
-    // ★ GetMessageW(nullptr, ...) 会取**整个线程**的消息，WM_QUIT 会让
-    //   它直接返回 FALSE 而被这里吞掉 —— 同线程其他窗口请求退出就丢了。
-    //   收到 WM_QUIT 时重新投递一次，交还给外层消息循环。
-    //   （2026-11-28 外部审查 P2-11）
+    // 正常关闭由 WM_DESTROY 结束，不投递 WM_QUIT。只有外部 WM_QUIT
+    // （窗口仍存在）才销毁本窗口并原样交还线程退出消息。
     for (;;) {
+        if (!IsWindow(hwnd)) break;
         const BOOL got = GetMessageW(&msg, nullptr, 0, 0);
         if (got == -1) break;              // 取消息出错
-        if (got == 0) {                    // WM_QUIT 被本节流取出
+        if (got == 0) {                    // 外部 WM_QUIT 被本节流取出
             PostQuitMessage(static_cast<int>(msg.wParam));
+            if (IsWindow(hwnd)) DestroyWindow(hwnd);
             break;
         }
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
 
+    if (owner && IsWindow(owner)) EnableWindow(owner, ownerWasEnabled);
     return st.ok ? st.value : -1;
 }
 
@@ -639,7 +646,7 @@ const char* standbyGrade(int tenths) {
 }
 } // namespace
 
-int showLatencyDialog(int currentMs) {
+int showLatencyDialog(int currentMs, HWND owner) {
     SliderDialogSpec spec;
     spec.title = i18n::tr("AirPlay Bridge — 延迟调节");
     spec.hint = i18n::tr(
@@ -653,7 +660,7 @@ int showLatencyDialog(int currentMs) {
     spec.tickFreq = 0;
     spec.unit = "ms";
     spec.grade = latencyGrade;
-    return showSliderDialog(spec, currentMs);
+    return showSliderDialog(spec, currentMs, owner);
 }
 
 const char* qualityLevelName(int q) {
@@ -675,7 +682,7 @@ const char* qualityLevelName(int q) {
     return i18n::tr("至臻");
 }
 
-int showQualityDialog(int currentLevel) {
+int showQualityDialog(int currentLevel, HWND owner) {
     SliderDialogSpec spec;
     spec.title = i18n::tr("AirPlay Bridge — 音质");
     spec.hint = i18n::tr("声卡通常跑 48kHz，推给设备前要先转到 44.1kHz。"
@@ -685,10 +692,10 @@ int showQualityDialog(int currentLevel) {
     spec.tickFreq = 0;
     spec.unit = "";   // 不显示百分比 —— 用户看档位名就够了
     spec.grade = qualityLevelName;
-    return showSliderDialog(spec, currentLevel);
+    return showSliderDialog(spec, currentLevel, owner);
 }
 
-int showVolumeDialog(int currentPct) {
+int showVolumeDialog(int currentPct, HWND owner) {
     SliderDialogSpec spec;
     spec.title = i18n::tr("AirPlay Bridge — 音量调节");
     spec.hint = i18n::tr("调节设备的播放音量，不影响电脑本身的音量。");
@@ -697,10 +704,10 @@ int showVolumeDialog(int currentPct) {
     spec.tickFreq = 0;
     spec.unit = "%";
     spec.grade = volumeGrade;
-    return showSliderDialog(spec, currentPct);
+    return showSliderDialog(spec, currentPct, owner);
 }
 
-int showStandbyDialog(int currentTenths) {
+int showStandbyDialog(int currentTenths, HWND owner) {
     SliderDialogSpec spec;
     spec.title = i18n::tr("AirPlay Bridge — 无声音时待机");
     spec.hint = i18n::tr("连续静音这么久之后断开与设备的连接，让屏幕熄灭；"
@@ -715,7 +722,7 @@ int showStandbyDialog(int currentTenths) {
     spec.displayDecimals = 1;   // "7.5 秒"
     spec.step = 1;              // 0.1 秒（内部最小单位）—— 无极调节
     spec.grade = standbyGrade;
-    return showSliderDialog(spec, currentTenths);
+    return showSliderDialog(spec, currentTenths, owner);
 }
 
 } // namespace fxchain

@@ -7,6 +7,14 @@
 
 #pragma once
 
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
 #include <functional>
 #include <string>
 #include <vector>
@@ -52,6 +60,8 @@ public:
     void notify(const std::string& title, const std::string& text);
     void destroy();
     bool valid() const;
+    // 模态子窗口的 owner。滑块打开期间禁用这个窗口，避免托盘操作重入。
+    HWND handle() const;
 
     // 主循环调用：处理窗口消息，把交互事件抛给 handler
     void pump(const TrayEventHandler& handler);

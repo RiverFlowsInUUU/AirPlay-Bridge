@@ -291,12 +291,16 @@ struct UpdateResult {
     std::string tag;
     std::string url;
 };
-UpdateResult           g_updateResult;
-std::mutex             g_updateMutex;
-std::atomic<bool>      g_updateReady{false};
-// 防连点：检查更新进行中就不再起第二个线程。
-// 必须放在文件作用域 —— 跑它的 lambda 是无捕获的（见 MENU_CHECK_UPDATE）。
-std::atomic<bool>      g_updateRunning{false};
+struct UpdateChannel {
+    std::mutex       mutex;
+    UpdateResult     result;
+    std::atomic<bool> ready{false};
+    // 防连点：检查更新进行中就不再起第二个线程。
+    std::atomic<bool> running{false};
+};
+// 网络线程按值捕获 shared_ptr：即使用户点「关于」后立刻退出，
+// 主线程返回时全局 shared_ptr 析构也不会销毁线程仍在使用的状态。
+std::shared_ptr<UpdateChannel> g_update = std::make_shared<UpdateChannel>();
 
 // 从 GitHub 的 JSON 里抠出某个字符串字段（够用就行，不引 JSON 库）。
 std::string jsonField(const std::string& body, const std::string& key) {
@@ -472,19 +476,16 @@ void logLine(const std::string& msg) {
     static std::mutex logMutex;
     std::lock_guard<std::mutex> lk(logMutex);
     static std::string path = []() {
-        // 日志放用户目录，不在 exe 旁边留文件（exe 保持零外挂）
-        char buf[MAX_PATH] = {};
-        DWORD n = GetEnvironmentVariableA("LOCALAPPDATA", buf, MAX_PATH);
-        std::string base = (n > 0 && n < MAX_PATH) ? std::string(buf, n)
-                                                   : std::string(".");
-        std::string dir = base + "\\AirPlayBridge\\";
-        CreateDirectoryA(dir.c_str(), nullptr);
-        return dir + "bridge.log";
+        // 日志放用户目录，不在 exe 旁边留文件（exe 保持零外挂）。
+        // 复用配置目录路径，避免 LOCALAPPDATA 缺失/超长时回落到 system32。
+        return appDataDir() + "bridge.log";
     }();
     // 日志清理，两条规则：
-    //   1) 超过 30 天没动过 -> 删掉重开（老日志没参考价值了）
-    //   2) 超过 512KB -> 也删掉重开（长时间挂机每 2 秒一条心跳，
-    //      不限制会涨到几十 MB）
+    //   1) 超过 30 天没动过 -> 截断重开（老日志没参考价值了）
+    //   2) 超过 512KB -> 也截断重开（长时间挂机每 2 秒一条心跳，
+    //      不限制会涨到几十 MB）。不用 remove：文件被查看器占用时 remove
+    //      会失败，随后每条日志都重试同一个失败操作，文件继续无限增长。
+    bool resetLog = false;
     {
         WIN32_FILE_ATTRIBUTE_DATA attr{};
         if (GetFileAttributesExA(path.c_str(), GetFileExInfoStandard, &attr)) {
@@ -500,10 +501,10 @@ void logLine(const std::string& msg) {
                                   nowFt.dwLowDateTime;
             const bool tooOld = (now > lastWrite) && (now - lastWrite > k30Days);
             const bool tooBig = size > 512 * 1024;
-            if (tooOld || tooBig) std::remove(path.c_str());
+            resetLog = tooOld || tooBig;
         }
     }
-    FILE* f = std::fopen(path.c_str(), "a");
+    FILE* f = std::fopen(path.c_str(), resetLog ? "w" : "a");
     if (!f) return;
     SYSTEMTIME st{};
     GetLocalTime(&st);
@@ -821,6 +822,34 @@ void forEachFirewallRule(const std::function<bool(INetFwRule*)>& fn) {
     if (needUninit) CoUninitialize();
 }
 
+// 一条规则只有同时满足「启用 + 入站 + UDP + 允许 + 至少一个 profile」
+// 才能真正放行接收端的回连。属性读取失败必须视为 Unknown 并保留，
+// 不能把防火墙服务/COM 瞬时故障误判成无效规则后删掉。
+enum class FirewallRuleValidity { Valid, Invalid, Unknown };
+
+FirewallRuleValidity inspectFirewallRuleValidity(INetFwRule* rule) {
+    VARIANT_BOOL enabled = VARIANT_FALSE;
+    NET_FW_RULE_DIRECTION direction = NET_FW_RULE_DIR_IN;
+    long protocol = 0;
+    NET_FW_ACTION action = NET_FW_ACTION_BLOCK;
+    long profiles = 0;
+    if (FAILED(rule->get_Enabled(&enabled)) ||
+        FAILED(rule->get_Direction(&direction)) ||
+        FAILED(rule->get_Protocol(&protocol)) ||
+        FAILED(rule->get_Action(&action)) ||
+        FAILED(rule->get_Profiles(&profiles))) {
+        return FirewallRuleValidity::Unknown;
+    }
+    if (enabled != VARIANT_TRUE ||
+        direction != NET_FW_RULE_DIR_IN ||
+        protocol != NET_FW_IP_PROTOCOL_UDP ||
+        action != NET_FW_ACTION_ALLOW ||
+        profiles == 0) {
+        return FirewallRuleValidity::Invalid;
+    }
+    return FirewallRuleValidity::Valid;
+}
+
 // 已经加过规则了吗？（菜单项「只在需要时才出现」的判据）
 //
 // 判断「本程序当前这个 exe」是否已经放行。
@@ -831,6 +860,8 @@ void forEachFirewallRule(const std::function<bool(INetFwRule*)>& fn) {
 // 于是拒绝执行修复，用户点了菜单还是连不上。
 bool firewallRuleExists() {
     bool found = false;
+    const std::wstring prefix(
+        kFirewallRuleName, kFirewallRuleName + std::strlen(kFirewallRuleName));
     forEachFirewallRule([&](INetFwRule* rule) -> bool {
         BSTR name = nullptr;
         if (SUCCEEDED(rule->get_Name(&name)) && name) {
@@ -843,7 +874,8 @@ bool firewallRuleExists() {
             // 指向的是那个已经不存在的老文件。只看名字的话程序会
             // 以为「已经配好了」而拒绝干活 —— 用户看到的就是
             // 「点了修复却说已搞过，但还是连不上」。
-            if (wide == L"AirPlay Bridge inbound UDP") {
+            if (wide.size() >= prefix.size() &&
+                wide.compare(0, prefix.size(), prefix) == 0) {
                 BSTR appPath = nullptr;
                 if (SUCCEEDED(rule->get_ApplicationName(&appPath)) &&
                     appPath && *appPath) {
@@ -851,7 +883,8 @@ bool firewallRuleExists() {
                     // ★ 逐字节扩宽会把 ACP 路径里 >0x7F 的字节当成单个码点，
                     //   于是和注册表里的值对不上 ——「明明已放行却提示未放行」。
                     const std::wstring cur = acpToWide(want);
-                    if (_wcsicmp(appPath, cur.c_str()) == 0) {
+                    if (_wcsicmp(appPath, cur.c_str()) == 0 &&
+                        inspectFirewallRuleValidity(rule) == FirewallRuleValidity::Valid) {
                         found = true;
                     }
                 }
@@ -920,6 +953,7 @@ std::vector<std::wstring> findStaleFirewallRules() {
     std::vector<std::wstring> ours;      // 名字（前缀匹配的全部）
     std::vector<bool>        isCurrent;  // 与 ours 一一对应：是否指向当前 exe
     std::vector<bool>        aliveOther; // 指向的是**另一个确实存在**的文件
+    std::vector<FirewallRuleValidity> validity; // 有效/无效/属性读取失败
 
     // 规则组是全局的、与 profile 无关，一趟枚举收齐。
     forEachFirewallRule([&](INetFwRule* rule) -> bool {
@@ -930,11 +964,14 @@ std::vector<std::wstring> findStaleFirewallRules() {
             // 别的 AirPlay 规则前缀对不上，天然被排除。
             if (wide.size() >= prefix.size() &&
                 wide.compare(0, prefix.size(), prefix) == 0) {
+                auto validityRule = inspectFirewallRuleValidity(rule);
                 BSTR appPath = nullptr;
+                bool appKnown = false;
                 bool sameAsCurrent = false;
                 bool otherFileExists = false;
                 if (SUCCEEDED(rule->get_ApplicationName(&appPath)) &&
-                    appPath) {
+                    appPath && *appPath) {
+                    appKnown = true;
                     sameAsCurrent =
                         (_wcsicmp(appPath, curExe.c_str()) == 0);
                     if (!sameAsCurrent) {
@@ -944,9 +981,11 @@ std::vector<std::wstring> findStaleFirewallRules() {
                     }
                 }
                 if (appPath) SysFreeString(appPath);
+                if (!appKnown) validityRule = FirewallRuleValidity::Unknown;
                 ours.push_back(wide);
                 isCurrent.push_back(sameAsCurrent);
                 aliveOther.push_back(otherFileExists);
+                validity.push_back(validityRule);
             }
         }
         if (name) SysFreeString(name);
@@ -956,7 +995,8 @@ std::vector<std::wstring> findStaleFirewallRules() {
     // keep[i] = true 表示第 i 条要保留，其余收进待删列表。
     std::vector<bool> keep(ours.size(), false);
 
-    // 分组 B：指向**别的** exe 的规则 —— 只有那个文件**已经不在了**才删。
+    // 分组 B：指向**别的** exe 的规则 —— 文件不存在或规则属性确定无效才删；
+    // 属性读取失败（Unknown）保留，避免瞬时 COM/防火墙服务故障误删有效规则。
     //
     // ⚠️ 这里曾经是「只要不指向当前 exe 就删」，后果很严重：
     // 机器上同时留着两份副本时（比如换了安装目录但旧的没卸干净），
@@ -964,25 +1004,27 @@ std::vector<std::wstring> findStaleFirewallRules() {
     // 而且**真的连不上**；用户点多少次「连接诊断」都没用，
     // 因为修复只会把规则抢到自己这边、下次打开另一份又重复。
     //
-    // 现在按「文件还在不在」分：活着的另一份是条**合法的**放行，留着；
-    // 死路径才清。既不堆积垃圾，也不会把有效副本顶掉。
+    // 现在按「文件还在不在 + 规则是否有效」分：活着的另一份且规则有效才留；
+    // 死路径或确定禁用/TCP/Block 的规则才清，Unknown 保留。既不堆积垃圾，
+    // 也不会把有效副本顶掉。
     for (size_t i = 0; i < ours.size(); ++i) {
         if (isCurrent[i]) continue;          // 指向当前 exe 的走分组 A
-        keep[i] = aliveOther[i];
+        keep[i] = aliveOther[i] && validity[i] == FirewallRuleValidity::Valid;
     }
 
-    // 分组 A：只留一条 —— 优先"名字恰好是 kFirewallRuleName"的那条，
-    // 否则留枚举到的第一条（同一份 exe 的重复规则，留一条就够）。
+    // 分组 A：只留一条有效规则 —— 优先"名字恰好是 kFirewallRuleName"的那条，
+    // 否则留枚举到的第一条有效规则（同一份 exe 的重复规则，留一条就够）。
     size_t keepCurrentIdx = static_cast<size_t>(-1);
     for (size_t i = 0; i < ours.size(); ++i) {
-        if (!isCurrent[i]) continue;
+        if (!isCurrent[i] || validity[i] != FirewallRuleValidity::Valid) continue;
         if (keepCurrentIdx == static_cast<size_t>(-1)) keepCurrentIdx = i;
         if (ours[i] == exact) { keepCurrentIdx = i; break; }
     }
     if (keepCurrentIdx != static_cast<size_t>(-1)) keep[keepCurrentIdx] = true;
 
     for (size_t i = 0; i < ours.size(); ++i) {
-        if (!keep[i]) stale.push_back(ours[i]);
+        if (!keep[i] && validity[i] != FirewallRuleValidity::Unknown)
+            stale.push_back(ours[i]);
     }
     return stale;
 }
@@ -1029,6 +1071,7 @@ std::vector<std::wstring> findOtherCopies() {
                     const bool exists =
                         (GetFileAttributesW(other.c_str()) != INVALID_FILE_ATTRIBUTES);
                     if (isOther && exists &&
+                        inspectFirewallRuleValidity(rule) == FirewallRuleValidity::Valid &&
                         std::find(out.begin(), out.end(), other) == out.end()) {
                         out.push_back(other);
                     }
@@ -1169,6 +1212,8 @@ bool setAutoStart(bool enable);   // 前置声明：卸载清理要用
 // （2026-10-23 外部审查 P2-5，2026-10-24 修）
 bool waitProcessPumping(HANDLE proc, DWORD totalMs) {
     const DWORD kStep = 100;
+    if (WaitForSingleObject(proc, 0) == WAIT_OBJECT_0) return true;
+    if (totalMs == 0) return false;
     // ★ 用墙钟 deadline 而不是累计 slice：DispatchMessageW 里若进了模态窗
     //   或长回调，那段时间原来完全不计入 elapsed，20 秒上限会被突破。
     //   （2026-11-28 外部审查 P2-8）
@@ -1321,6 +1366,7 @@ FirewallStartupFacts inspectFirewallRulesAtStartup() {
     std::vector<std::wstring> ours;      // 前缀匹配的全部规则名
     std::vector<bool>        isCurrent;  // 是否指向当前 exe
     std::vector<bool>        aliveOther; // 指向的另一份文件是否仍存在
+    std::vector<FirewallRuleValidity> validity; // 有效/无效/属性读取失败
     std::vector<std::wstring> otherPaths;// 指向的另一份的路径（去重后）
 
     forEachFirewallRule([&](INetFwRule* rule) -> bool {
@@ -1329,17 +1375,22 @@ FirewallStartupFacts inspectFirewallRulesAtStartup() {
             const std::wstring wide(name);
             if (wide.size() >= prefix.size() &&
                 wide.compare(0, prefix.size(), prefix) == 0) {
+                auto validityRule = inspectFirewallRuleValidity(rule);
                 BSTR appPath = nullptr;
+                bool appKnown = false;
                 bool sameAsCurrent = false;
                 bool otherFileExists = false;
                 std::wstring otherPath;
-                if (SUCCEEDED(rule->get_ApplicationName(&appPath)) && appPath) {
+                if (SUCCEEDED(rule->get_ApplicationName(&appPath)) &&
+                    appPath && *appPath) {
+                    appKnown = true;
                     sameAsCurrent = (_wcsicmp(appPath, curExe.c_str()) == 0);
                     if (!sameAsCurrent) {
                         otherPath = appPath;
                         otherFileExists =
                             (GetFileAttributesW(appPath) != INVALID_FILE_ATTRIBUTES);
-                        if (otherFileExists) {
+                        if (otherFileExists &&
+                            validityRule == FirewallRuleValidity::Valid) {
                             // 与 findOtherCopies 相同的去重
                             if (std::find(otherPaths.begin(), otherPaths.end(),
                                           otherPath) == otherPaths.end()) {
@@ -1349,47 +1400,46 @@ FirewallStartupFacts inspectFirewallRulesAtStartup() {
                     }
                 }
                 if (appPath) SysFreeString(appPath);
+                if (!appKnown) validityRule = FirewallRuleValidity::Unknown;
                 ours.push_back(wide);
                 isCurrent.push_back(sameAsCurrent);
                 aliveOther.push_back(otherFileExists);
+                validity.push_back(validityRule);
             }
         }
         if (name) SysFreeString(name);
         return true;   // 收齐全部，不提前停
     });
 
-    // ---- 判据 1：有没有指向当前 exe 的规则（= firewallRuleExists）----
-    // 原函数只认**名字恰好等于** kFirewallRuleName 且 program= 指向当前 exe 的那条。
-    // 注意它比下面分组 A 更严格：分组 A 也接受带序号的重复规则，
-    // 「已放行」这个结论只认真名字那条 —— 保持原语义。
+    // ---- 判据 1：有没有指向当前 exe 的有效规则（= firewallRuleExists）----
+    // 带序号的重复规则也能放行；只要它有效且指向当前 exe，就不该再提示修复。
+    // 分组 A 仍会优先保留精确名，但「已放行」不以名字是否带编号为前提。
     for (size_t i = 0; i < ours.size(); ++i) {
-        if (isCurrent[i] && ours[i] == exact) {
+        if (isCurrent[i] && validity[i] == FirewallRuleValidity::Valid) {
             f.ruleOk = true;
             break;
         }
     }
-    // 注意：firewallRuleExists 的原实现里，名字匹配是在 get_Name 那层
-    // 用 `wide == L"AirPlay Bridge inbound UDP"` 比的，与 kFirewallRuleName 同值。
-    // 这里用 exact（同一个字符串的宽字符形式），等价。
 
     // ---- 判据 2：哪些该删（= findStaleFirewallRules）----
     std::vector<bool> keep(ours.size(), false);
     // 分组 B：指向别的 exe —— 只有那个文件**已经不在了**才删
     for (size_t i = 0; i < ours.size(); ++i) {
         if (isCurrent[i]) continue;
-        keep[i] = aliveOther[i];
+        keep[i] = aliveOther[i] && validity[i] == FirewallRuleValidity::Valid;
     }
     // 分组 A：只留一条，优先名字恰好是 kFirewallRuleName 的
     size_t keepCurrentIdx = static_cast<size_t>(-1);
     for (size_t i = 0; i < ours.size(); ++i) {
-        if (!isCurrent[i]) continue;
+        if (!isCurrent[i] || validity[i] != FirewallRuleValidity::Valid) continue;
         if (keepCurrentIdx == static_cast<size_t>(-1)) keepCurrentIdx = i;
         if (ours[i] == exact) { keepCurrentIdx = i; break; }
     }
     if (keepCurrentIdx != static_cast<size_t>(-1)) keep[keepCurrentIdx] = true;
 
     for (size_t i = 0; i < ours.size(); ++i) {
-        if (!keep[i]) f.stale.push_back(ours[i]);
+        if (!keep[i] && validity[i] != FirewallRuleValidity::Unknown)
+            f.stale.push_back(ours[i]);
     }
 
     // ---- 判据 3：另一份副本在哪（= findOtherCopies）----
@@ -2440,6 +2490,9 @@ struct Session {
     std::string cfgPath;
     std::atomic<bool> wantReconnect{false};
     std::atomic<bool> running{false};
+    // 连接/采集失败后必须尽快拆掉接管、采集和发送线程。
+    // 主循环在 pump 返回后消费；同步失败则在 start() 内直接 teardown。
+    std::atomic<bool> needsCleanup{false};
 
     // ---- 无声音时待机 ----
     // 静音满配置的秒数就把整个会话拆掉（接收端屏幕随之熄灭）。
@@ -2495,8 +2548,29 @@ struct Session {
         standbyEar.reset();
     }
 
+    // 正常采集和待机唤醒必须听同一路端点，否则用户指定非默认声卡后
+    // 会出现「正常播放有声音，待机却永远醒不过来」。
+    WasapiCaptureConfig makeCaptureConfig() const {
+        WasapiCaptureConfig wcfg;
+        if (g_takeoverActive.load()) return wcfg;   // 接管中跟随当前默认（虚拟声卡）
+        const std::string wantDev = getCaptureDeviceId();
+        if (wantDev.empty()) return wcfg;
+        const int need = MultiByteToWideChar(
+            CP_UTF8, 0, wantDev.c_str(), static_cast<int>(wantDev.size()),
+            nullptr, 0);
+        if (need <= 0) return wcfg;
+        wcfg.deviceId.resize(static_cast<size_t>(need));
+        MultiByteToWideChar(CP_UTF8, 0, wantDev.c_str(),
+                            static_cast<int>(wantDev.size()),
+                            wcfg.deviceId.data(), need);
+        return wcfg;
+    }
+
     bool start(std::string& err, bool skipResolve = false) {
         (void)skipResolve;   // 扫描发生在调用方（tryConnect），这里只记录意图
+        // 上一轮异步失败可能还没等到主循环收尾。先清干净，避免把接管、
+        // 采集线程或失败标志带进新会话。
+        if (needsCleanup.exchange(false)) teardown();
         // 开始建会话就意味着离开待机 —— 不清的话 standbyActive 会一直挂着，
         // 之后真掉线时自动重连那条路就是死的。
         clearStandbyState();
@@ -2550,24 +2624,7 @@ struct Session {
         // 非空就切回去」的兜底，所以提前接管不会把用户的设备留在 CABLE 上。
         maybeTakeOverRenderDevice();
 
-        {
-            WasapiCaptureConfig wcfg;
-            // 用户指定了采集端点就用它（空 = 跟随系统默认输出设备）。
-            // 配置里存的是 UTF-8，COM 需要宽字符。
-            // 接管中一律跟随默认设备（见 g_takeoverActive 的说明）。
-            // 先取一份带锁的副本：不能直接 .c_str() —— 主线程可能同时改它。
-            const std::string wantDev = getCaptureDeviceId();
-            if (!g_takeoverActive.load() && !wantDev.empty()) {
-                const int need = MultiByteToWideChar(
-                    CP_UTF8, 0, wantDev.c_str(), -1, nullptr, 0);
-                if (need > 1) {
-                    wcfg.deviceId.resize(static_cast<size_t>(need));
-                    MultiByteToWideChar(CP_UTF8, 0, wantDev.c_str(),
-                                        -1, wcfg.deviceId.data(), need);
-                }
-            }
-            capture = std::make_unique<WasapiCapture>(wcfg);
-        }
+        capture = std::make_unique<WasapiCapture>(makeCaptureConfig());
         setPhase(PHASE_CAPTURE_OPEN);   // 打点：开采集设备可能耗时
         const bool captureOpened = capture->open(&err);
         // errOut 在成功路径也可能带回退说明（P3-1）：配置的采集端点打不开、
@@ -2691,6 +2748,7 @@ struct Session {
                 //   主循环就把一个 Idle 状态的会话当成在跑（P2-2）。
                 launchSyncFailed.store(true);
                 wantReconnect.store(true);
+                needsCleanup.store(true);
             }
         };
         ev.closed = [this]() {
@@ -2698,6 +2756,7 @@ struct Session {
             if (onConnected) onConnected(false);
             if (onStatus) onStatus(i18n::tr("连接断开"));
             wantReconnect.store(true);
+            needsCleanup.store(true);
         };
         ev.pinRequired = [](const std::string&) {};
         ev.credentialsObtained = [](const std::string&, const std::string&) {};
@@ -2879,6 +2938,8 @@ struct Session {
             // 把重连标志设了）。这里**不能再置 running=true** ——
             // 那会让主循环把一个 Idle 会话当成在跑，界面显示「已连接」
             // 但实际没有音频（2026-10-18 第四轮外部审查 P2-2）。
+            // 同步失败不会再有 pump 来触发收尾，必须在这里立刻拆掉接管和采集。
+            teardown();
             return false;
         }
         running.store(true);
@@ -2915,6 +2976,7 @@ struct Session {
                 }
                 running.store(false);
                 wantReconnect.store(true);
+                needsCleanup.store(true);
                 return;
             }
         }
@@ -3077,6 +3139,7 @@ struct Session {
     }
 
     void teardown() {
+        needsCleanup.store(false);
         stop();
         // ★ 必须清待机状态 —— 否则 standbyThread 仍是 joinable，
         //   Session 析构时 C++ 运行库会**确定性地**调 std::terminate。
@@ -3128,7 +3191,7 @@ struct Session {
         // 只测峰值，不推数据 —— 拆会话是为了让屏幕熄灭，
         // 但必须保留"听得到声音"的能力，否则永远醒不来。
         std::string err;
-        standbyEar = std::make_unique<WasapiCapture>(WasapiCaptureConfig{});
+        standbyEar = std::make_unique<WasapiCapture>(makeCaptureConfig());
         if (!standbyEar->open(&err)) {
             // 打不开就没有耳朵，只能靠下次主循环的自动重连兜底 ——
             // 那会周期性试探，屏幕会闪。至少让用户知道。
@@ -4596,7 +4659,7 @@ int main(int argc, char** argv) {
                     return;
                 }
                 if (id == MENU_LATENCY_CUSTOM) {
-                    const int picked = showLatencyDialog(cfg.latencyMs);
+                    const int picked = showLatencyDialog(cfg.latencyMs, tray.handle());
                     if (picked > 0) {
                         cfg.latencyMs = picked;
                         saveConfig(cfgPath, cfg);
@@ -4624,7 +4687,7 @@ int main(int argc, char** argv) {
                     return;
                 }
                 if (id == MENU_VOLUME_CUSTOM) {
-                    const int v = showVolumeDialog(cfg.volume);
+                    const int v = showVolumeDialog(cfg.volume, tray.handle());
                     if (v >= 0) {
                         cfg.volume = v;
                         saveConfig(cfgPath, cfg);
@@ -4648,7 +4711,7 @@ int main(int argc, char** argv) {
                     return;
                 }
                 if (id == MENU_QUALITY_CUSTOM) {
-                    const int q = showQualityDialog(cfg.qualityLevel);
+                    const int q = showQualityDialog(cfg.qualityLevel, tray.handle());
                     if (q >= 0) {
                         cfg.qualityLevel = q;
                         saveConfig(cfgPath, cfg);
@@ -4672,7 +4735,7 @@ int main(int argc, char** argv) {
                     return;
                 }
                 if (id == MENU_STANDBY_CUSTOM) {   // "自定义（滑块）..."
-                    const int picked = showStandbyDialog(cfg.standbyTenths);
+                    const int picked = showStandbyDialog(cfg.standbyTenths, tray.handle());
                     // 注意是 >= 0 —— 拉到 0 表示关闭，也要存下来。
                     // 只处理 > 0 的话，用户往左拖到底会没反应。
                     if (picked >= 0) {
@@ -4932,19 +4995,15 @@ int main(int argc, char** argv) {
                     [[fallthrough]];
                     case MENU_CHECK_UPDATE: {
                         // 网络请求放独立线程 —— 托盘程序卡一下就会被当成死掉。
-                        // 结果通过 g_updateResult 交给主循环去弹窗（见下面轮询）。
-                        if (g_updateRunning.load()) break;   // 防连点
-                        g_updateRunning.store(true);
+                        // 结果通过 UpdateChannel 交给主循环去弹窗（见下面轮询）。
+                        const auto channel = g_update;
+                        if (channel->running.load()) break;   // 防连点
+                        channel->running.store(true);
+                        channel->ready.store(false);
                         logLine("开始检查更新，当前版本 " + std::string(kAppVersion));
-                        // 不要捕获 [&] —— 这个线程是 detach 的，用户点「退出」后
-                        // 它可能还在跑，那时 main 的局部作用域已经析构，
-                        // 捕获到的引用全是悬垂。
-                        //
-                        // 这里用不着捕获任何东西：线程体只用全局量
-                        // （g_updateMutex / g_updateResult / g_updateReady）
-                        // 和它自己的局部变量。所以留空捕获列表最安全 ——
-                        // 以后有人想往里面加东西，编译器会直接报错拦住。
-                        std::thread([]() {
+                        // 必须按值捕获 channel：线程是 detach 的，用户点「退出」后
+                        // 它可能还在跑。共享状态活到线程结束，避免访问已析构的全局量。
+                        std::thread([channel]() {
                             std::string tag, url;
                             const bool ok = fetchLatestRelease(tag, url);
                             UpdateResult r;
@@ -4953,11 +5012,11 @@ int main(int argc, char** argv) {
                                          : UpdateState::Failed;
                             r.tag = tag; r.url = url;
                             {
-                                std::lock_guard<std::mutex> lk(g_updateMutex);
-                                g_updateResult = std::move(r);
+                                std::lock_guard<std::mutex> lk(channel->mutex);
+                                channel->result = std::move(r);
+                                channel->ready.store(true);
                             }
-                            g_updateReady.store(true);
-                            g_updateRunning.store(false);
+                            channel->running.store(false);
                         }).detach();
                         break;
                     }
@@ -4977,14 +5036,16 @@ int main(int argc, char** argv) {
         // ★ 弹窗期间主循环停摆，必须接上和菜单同一条心跳定时器，否则
         //   RTP 无人推、用户还没点确认声音就已经断了。
         //   （2026-11-28 外部审查 P1-1）
-        if (g_updateReady.load()) {
+        UpdateResult updateResult;
+        bool haveUpdate = false;
+        {
+            std::lock_guard<std::mutex> lk(g_update->mutex);
+            haveUpdate = g_update->ready.exchange(false);
+            if (haveUpdate) updateResult = g_update->result;
+        }
+        if (haveUpdate) {
             fxchain::ModalPumpGuard updatePump(tray);
-            g_updateReady.store(false);
-            UpdateResult r;
-            {
-                std::lock_guard<std::mutex> lk(g_updateMutex);
-                r = g_updateResult;
-            }
+            UpdateResult& r = updateResult;
             const wchar_t kNLw = static_cast<wchar_t>(10);
             std::wstring tip;
             const std::wstring cur(kAppVersion, kAppVersion + std::strlen(kAppVersion));
@@ -5210,6 +5271,13 @@ int main(int argc, char** argv) {
         }
 
         if (sess.running.load()) sess.pump();
+        // 失败回调可能来自本次 pump，也可能来自菜单模态期间的心跳。
+        // 在进入重连退避前立刻收尾，避免默认设备长时间停在虚拟声卡。
+        if (sess.needsCleanup.exchange(false)) {
+            sess.teardown();
+            // 从失败时刻重新计退避，本机音频先完整恢复一个退避周期。
+            lastCheck = std::chrono::steady_clock::now();
+        }
 
         auto now = std::chrono::steady_clock::now();
 

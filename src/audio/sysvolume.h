@@ -60,7 +60,8 @@ bool setSystemMutedOn(bool muted, const std::string& endpointIdUtf8);
 // 取当前默认播放设备的可读名字
 std::string getDefaultRenderDeviceName();
 
-// 按设备名子串切换默认播放设备（三个角色一起切）。
+// 按设备名切换默认播放设备（三个角色一起切）。优先精确名；没有精确名时，
+// 只在子串候选唯一才回退，避免 CABLE Input / CABLE Input (Legacy) 切错。
 // 返回 true 表示成功。
 bool setDefaultRenderDevice(const std::string& nameSubstring);
 

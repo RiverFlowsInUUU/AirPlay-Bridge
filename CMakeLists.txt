@@ -17,16 +17,22 @@ cmake_minimum_required(VERSION 3.16)
 # 必须在 project() 之前设置才生效。
 #
 # ★ AddressSanitizer 要求动态 CRT（/MD），和静态链接互斥 —— 所以留一个开关：
-#     cmake -S . -B build-asan -DALMA_ASAN=ON
+#     cmake -S . -B build-asan -DAIRPLAY_BRIDGE_ASAN=ON
 #   用途：把内存错误（越界读写 / use-after-free）整程序扫一遍。
 #   这个项目真踩过三次越界写（MultiByteToWideChar 的 need 含 NUL），
 #   所以这一类检查有实际价值，不是仪式。
 #   **这个开关编出来的产物不可分发**（依赖 ASan 运行库）。
-option(ALMA_ASAN "用 AddressSanitizer 构建（动态 CRT，产物不可分发）" OFF)
-if(ALMA_ASAN)
+#   旧名 ALMA_ASAN 仅保留为命令行 alias，避免老脚本突然失效。
+option(AIRPLAY_BRIDGE_ASAN "用 AddressSanitizer 构建（动态 CRT，产物不可分发）" OFF)
+if(DEFINED ALMA_ASAN AND ALMA_ASAN)
+    set(AIRPLAY_BRIDGE_ASAN ON CACHE BOOL
+        "用 AddressSanitizer 构建（动态 CRT，产物不可分发）" FORCE)
+endif()
+if(AIRPLAY_BRIDGE_ASAN)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreadedDLL" CACHE STRING "" FORCE)
-else()
-    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded" CACHE STRING "" FORCE)
+elseif(NOT DEFINED CMAKE_MSVC_RUNTIME_LIBRARY)
+    # 只在用户没有显式指定时设置默认静态 CRT；不要 FORCE 覆盖调用方选择。
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded" CACHE STRING "")
 endif()
 
 # 版本号唯一来源 —— 发版只改这一行（PROJECT_VERSION）。
@@ -36,9 +42,9 @@ endif()
 # 2026-10-24：同一个 PROJECT_VERSION 现在还喂给 exe 的 VERSIONINFO 资源
 # （见 src/icons/bridge.rc），资源管理器「属性 → 详细信息」才不空白。
 # 仍是单一来源 —— 资源文件里不另存一份版本号。
-project(airplay_bridge VERSION 1.5.59 LANGUAGES CXX)
+project(airplay_bridge VERSION 1.5.60 LANGUAGES CXX)
 
-if(ALMA_ASAN)
+if(AIRPLAY_BRIDGE_ASAN)
     add_compile_options(/fsanitize=address /Zi)
     add_link_options(/fsanitize=address)
 endif()
