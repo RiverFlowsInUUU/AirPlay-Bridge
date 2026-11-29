@@ -103,6 +103,18 @@ window token，`lastLoudMs` 与代际确认在同一 mutex 内提交。mute disc
 会让部分应用继续走虚拟端点且不再重试。现在切换前持久化三角色 ID/mask，
 恢复时逐角色复核；旧名字配置只处理当前仍为虚拟设备的角色，物理角色不动。
 
+### 手写 JSON 解析必须区分键 token 与字符串值
+
+设备名可以恰好等于 `volume` 等配置键；查找时只接受 `"key"` 后紧邻冒号的
+候选，不能找到第一个引号 token 后任意向后找冒号。数组解析也要处理转义
+引号/反斜杠与字符串内 `]`，否则保存端正确转义、加载端仍会破坏忽略名单。
+
+### 模态窗口错误退出必须销毁 HWND
+
+`GetMessageW=-1` 直接返回会留下 `GWLP_USERDATA` 指向栈上 `DialogState` 的
+窗口，后续消息可能解引用悬垂指针。错误分支必须先 `DestroyWindow`，再恢复
+owner 并返回。
+
 ### 模态心跳里不做完整 teardown
 
 `WM_TIMER` 里同步 stop/join、三角色重试和 `FlushFileBuffers` 会冻结菜单/

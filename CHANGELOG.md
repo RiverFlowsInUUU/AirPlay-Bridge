@@ -3,6 +3,26 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.67] - 2026-11-29
+
+**中文**
+
+### 修复
+
+- 扫描暂时失败后，历史 IP 不再被永久禁用，设备恢复后可重新直连。
+- 设备名与配置键同名时，不再污染音量、延迟或恢复标记等真实字段。
+- 隐藏设备 ID 含引号、反斜杠、换行或方括号时，也能完整保存和恢复。
+- 滑块消息循环取消息失败时，会销毁窗口，不再留下悬垂指针。
+
+**English**
+
+### Fixed
+
+- A temporary scan failure no longer disables the remembered IP permanently, so direct connection can recover when the device returns.
+- Device names matching configuration keys no longer corrupt volume, latency, or recovery fields.
+- Hidden device IDs containing quotes, backslashes, newlines, or brackets now round-trip correctly.
+- Slider message-loop failures now destroy the window instead of leaving a dangling stack pointer.
+
 ## [1.5.66] - 2026-11-29
 
 **中文**

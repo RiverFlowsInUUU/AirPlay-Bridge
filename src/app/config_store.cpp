@@ -9,6 +9,7 @@
 
 #include <windows.h>
 
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -17,16 +18,22 @@
 namespace fxchain {
 namespace {
 
-// 找 JSON 里 "key" 之后的值起点
+// 找 JSON 里真正的 "key": 值起点。只接受 key token 后跳过空白紧邻冒号的
+// 候选，避免设备名恰好等于 "volume" 等键时把值 token 当成键。
 size_t findValue(const std::string& json, const std::string& key) {
-    std::string pat = "\"" + key + "\"";
-    size_t p = json.find(pat);
-    if (p == std::string::npos) return std::string::npos;
-    size_t colon = json.find(':', p + pat.size());
-    if (colon == std::string::npos) return std::string::npos;
-    size_t i = colon + 1;
-    while (i < json.size() && std::isspace(static_cast<unsigned char>(json[i]))) ++i;
-    return i;
+    const std::string pat = "\"" + key + "\"";
+    size_t search = 0;
+    while ((search = json.find(pat, search)) != std::string::npos) {
+        size_t i = search + pat.size();
+        while (i < json.size() && std::isspace(static_cast<unsigned char>(json[i]))) ++i;
+        if (i < json.size() && json[i] == ':') {
+            ++i;
+            while (i < json.size() && std::isspace(static_cast<unsigned char>(json[i]))) ++i;
+            return i;
+        }
+        search += pat.size();
+    }
+    return std::string::npos;
 }
 
 std::string escapeJson(const std::string& s) {
@@ -47,19 +54,31 @@ std::string escapeJson(const std::string& s) {
 std::vector<std::string> parseStringArray(const std::string& json,
                                           const std::string& key) {
     std::vector<std::string> out;
-    const size_t arr = json.find("\"" + key + "\"");
-    if (arr == std::string::npos) return out;
-    const size_t lb = json.find('[', arr);
-    const size_t rb = (lb == std::string::npos) ? std::string::npos
-                                                : json.find(']', lb);
-    if (lb == std::string::npos || rb == std::string::npos) return out;
-    const std::string body = json.substr(lb + 1, rb - lb - 1);
-    size_t p = 0;
-    while ((p = body.find('"', p)) != std::string::npos) {
-        const size_t e = body.find('"', p + 1);
-        if (e == std::string::npos) break;
-        out.push_back(body.substr(p + 1, e - p - 1));
-        p = e + 1;
+    size_t i = findValue(json, key);
+    if (i == std::string::npos || i >= json.size() || json[i] != '[') return out;
+    ++i;
+    while (i < json.size()) {
+        while (i < json.size() &&
+               (std::isspace(static_cast<unsigned char>(json[i])) || json[i] == ',')) ++i;
+        if (i >= json.size() || json[i] == ']') break;
+        if (json[i] != '"') { ++i; continue; }
+        ++i;
+        std::string value;
+        bool closed = false;
+        while (i < json.size()) {
+            const char c = json[i++];
+            if (c == '"') { closed = true; break; }
+            if (c == '\\' && i < json.size()) {
+                const char n = json[i++];
+                if (n == 'n') value += '\n';
+                else if (n == 'r') value += '\r';
+                else if (n == 't') value += '\t';
+                else value += n;
+            } else {
+                value += c;
+            }
+        }
+        if (closed) out.push_back(value);
     }
     return out;
 }

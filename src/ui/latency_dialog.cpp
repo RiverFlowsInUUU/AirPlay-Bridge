@@ -602,7 +602,12 @@ int showSliderDialog(const SliderDialogSpec& spec, int currentValue, HWND owner)
     for (;;) {
         if (!IsWindow(hwnd)) break;
         const BOOL got = GetMessageW(&msg, nullptr, 0, 0);
-        if (got == -1) break;              // 取消息出错
+        if (got == -1) {                    // 取消息出错：不能留下指向栈 st 的窗口
+            const DWORD messageError = GetLastError();
+            if (IsWindow(hwnd)) DestroyWindow(hwnd);
+            SetLastError(messageError);     // 保留错误给调用方诊断
+            break;
+        }
         if (got == 0) {                    // 外部 WM_QUIT 被本节流取出
             PostQuitMessage(static_cast<int>(msg.wParam));
             if (IsWindow(hwnd)) DestroyWindow(hwnd);

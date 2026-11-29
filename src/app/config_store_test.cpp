@@ -749,6 +749,46 @@ int main() {
         removeFile(kFile);
     }
 
+    // ---- 17. key-aware 查找与数组字符串转义 ----
+    {
+        std::printf("\n17. 配置键值歧义与数组转义\n");
+        const char* names[] = {"volume", "latencyMs", "preCaptureDevice", "autoReconnect"};
+        for (const char* name : names) {
+            removeFile(kFile);
+            BridgeConfig a;
+            a.lastDeviceName = name;
+            a.volume = 37;
+            a.latencyMs = 188;
+            a.qualityLevel = 73;
+            a.autoReconnect = false;
+            check(saveConfig(kFile, a), "特殊设备名配置保存成功");
+            BridgeConfig b;
+            check(loadConfig(kFile, b), "特殊设备名配置加载成功");
+            checkStr(b.lastDeviceName, name, "设备名保持原值");
+            checkInt(b.volume, 37, "设备名不能污染 volume");
+            checkInt(b.latencyMs, 188, "设备名不能污染 latencyMs");
+            checkInt(b.qualityLevel, 73, "设备名不能污染 qualityLevel");
+            check(!b.autoReconnect, "设备名不能污染 autoReconnect");
+            check(b.preCaptureDevice.empty(), "设备名不能建立假恢复标记");
+        }
+
+        removeFile(kFile);
+        BridgeConfig a;
+        a.ignoredDeviceIds = {"AA\"BB", "CC\\DD", "中文ID", "X]Y", "line\nbreak"};
+        check(saveConfig(kFile, a), "转义数组保存成功");
+        BridgeConfig b;
+        check(loadConfig(kFile, b), "转义数组加载成功");
+        checkInt(int(b.ignoredDeviceIds.size()), int(a.ignoredDeviceIds.size()),
+                 "转义数组条数正确");
+        if (b.ignoredDeviceIds.size() == a.ignoredDeviceIds.size()) {
+            for (size_t i = 0; i < a.ignoredDeviceIds.size(); ++i) {
+                checkStr(b.ignoredDeviceIds[i], a.ignoredDeviceIds[i],
+                         "转义数组元素[" + std::to_string(i) + "]");
+            }
+        }
+        removeFile(kFile);
+    }
+
     if (g_fail) {
         std::printf("   %d/%d 项失败 —— 配置读写有回归\n", g_fail, g_checks);
         return 1;

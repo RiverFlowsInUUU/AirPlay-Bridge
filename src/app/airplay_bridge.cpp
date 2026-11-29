@@ -4276,6 +4276,9 @@ int main(int argc, char** argv) {
 
         if (resolveDevice(sess, cfg, discovered, lastScanMs, forceScan)) {
             sess.usingRememberedHost.store(false);
+            // 已重新定位到目标，旧历史地址失效状态不再需要；start 失败
+            // 也不应把后续重试永久锁在扫描路径。
+            sess.directHostInvalidated.store(false);
             std::string err;
             if (!sess.start(err)) {
                 tray.setTooltip(i18n::tr("AirPlay Bridge - 启动失败"));
@@ -4286,9 +4289,11 @@ int main(int argc, char** argv) {
                 if (!sess.deviceId.empty()) cfg.lastDeviceId = sess.deviceId;
                 if (!sess.deviceName.empty()) cfg.lastDeviceName = sess.deviceName;
                 saveConfig(cfgPath, cfg);
-                sess.directHostInvalidated.store(false);
             }
         } else {
+            // 扫描没找到设备不代表旧 IP 已永久消失；下一轮仍允许带身份
+            // probe 的直连，避免 mDNS 暂时失败时形成永久锁定。
+            sess.directHostInvalidated.store(false);
             tray.setTooltip(i18n::tr("AirPlay Bridge - 未找到设备"));
             // 首次运行那一次额外给个气泡 —— 否则用户看到的就是
             // 一个灰图标 + 菜单里「尚未扫描到设备」，无从判断是坏了
