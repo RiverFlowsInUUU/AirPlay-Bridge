@@ -3,6 +3,22 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.72] - 2026-11-29
+
+**中文**
+
+### 修复
+
+- 托盘模态心跳在定时器创建失败时不再污染嵌套状态，窗口销毁时会完整停止并复位心跳。
+- 菜单回调与模态守卫改用 RAII 配平，异常或提前返回也不会遗留定时器状态。
+
+**English**
+
+### Fixed
+
+- Tray modal heartbeats no longer corrupt nesting state when timer creation fails, and window destruction now stops and resets the heartbeat completely.
+- Menu callbacks and modal guards use RAII balancing, so exceptions or early returns no longer leave timer state behind.
+
 ## [1.5.71] - 2026-11-29
 
 **中文**

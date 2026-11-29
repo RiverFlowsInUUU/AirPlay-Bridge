@@ -10,6 +10,7 @@
 
 #include "tray.h"
 #include "darkmode.h"
+#include "modal_pump_state.h"
 
 #include <windows.h>
 #include <shobjidl_core.h>   // SetCurrentProcessExplicitAppUserModelID
@@ -27,11 +28,6 @@ constexpr UINT WM_TRAY_CALLBACK = WM_APP + 1;
 constexpr UINT_PTR kMenuPumpTimer = 0x41;
 constexpr UINT     kMenuPumpMs    = 10;
 std::function<void()> g_menuPump;
-// 心跳定时器的嵌套深度：showMenu 可重入（回调里再弹子菜单/二次菜单），
-// 只有最外层负责 Set/Kill。以前无条件 Kill，内层菜单一关心跳就没了，
-// 而外层回调还在跑 —— 音频无人喂，表现为「点某些菜单项，声音断了」。
-// （2026-10-31 外部审查 P2-1。）
-int g_menuPumpDepth = 0;
 std::function<void()> g_quitRequest;   // WM_CLOSE -> 主循环
 
 // Explorer 重启后会广播这条消息（消息号是动态的，必须运行时取）。
@@ -273,6 +269,7 @@ struct TrayIcon::Impl {
     // 防重入：菜单弹出时 TrackPopupMenu 自带模态消息循环，
     // 期间若又有右键消息进来会再弹一层，可能把正在跑的会话拆掉。
     bool menuOpen = false;
+    ModalPumpState modalPump;
 
     static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         Impl* self = reinterpret_cast<Impl*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
@@ -518,8 +515,9 @@ void TrayIcon::showMenu(const std::vector<TrayMenuItem>& menu,
         return;
     }
 
-    // 菜单一弹出来，主循环就进不去了 —— 先用定时器把音频心跳接上
-    beginModalPump();
+    // 菜单一弹出来，主循环就进不去了 —— 先用定时器把音频心跳接上。
+    // guard 只有 SetTimer 成功才 end，回调异常/提前 return 也会配平。
+    ModalPumpGuard pumpGuard(*this);
 
     POINT pt;
     GetCursorPos(&pt);
@@ -546,27 +544,26 @@ void TrayIcon::showMenu(const std::vector<TrayMenuItem>& menu,
     // 修复后正常跳动。模态循环会把 WM_TIMER 派发到托盘窗口，
     // 和 TrackPopupMenu 期间是同一个机制。
     if (cmd != 0 && cb) cb(cmd);
-
-    endModalPump();
 }
 
 void TrayIcon::setMenuPump(std::function<void()> pump) {
     g_menuPump = std::move(pump);
 }
 
-void TrayIcon::beginModalPump() {
-    if (!d_ || !d_->hwnd || !g_menuPump) return;
-    if (g_menuPumpDepth == 0)
-        SetTimer(d_->hwnd, kMenuPumpTimer, kMenuPumpMs, nullptr);
-    ++g_menuPumpDepth;
+bool TrayIcon::beginModalPump() {
+    if (!d_ || !d_->hwnd || !g_menuPump) return false;
+    return d_->modalPump.begin(
+        [&] { return SetTimer(d_->hwnd, kMenuPumpTimer, kMenuPumpMs, nullptr) != 0; },
+        [&] { KillTimer(d_->hwnd, kMenuPumpTimer); });
 }
 
 void TrayIcon::endModalPump() {
-    if (!d_ || !d_->hwnd) return;
-    // end 不能因 pump 回调已被清空而提前返回：begin 时创建的 timer/depth
-    // 必须无条件配平，否则会留下永久心跳或让后续模态永远不再启动。
-    if (g_menuPumpDepth > 0 && --g_menuPumpDepth == 0)
-        KillTimer(d_->hwnd, kMenuPumpTimer);
+    if (!d_) return;
+    // end 不依赖 pump 回调是否仍存在；成功 begin 的 timer/depth 必须配平。
+    if (d_->hwnd)
+        d_->modalPump.end([&] { KillTimer(d_->hwnd, kMenuPumpTimer); });
+    else
+        d_->modalPump.reset([] {});
 }
 
 void TrayIcon::setQuitRequest(std::function<void()> cb) {
@@ -592,7 +589,12 @@ void TrayIcon::pump(const TrayEventHandler& handler) {
 }
 
 void TrayIcon::destroy() {
-    if (!d_ || !d_->created) return;
+    if (!d_) return;
+    if (d_->hwnd)
+        d_->modalPump.reset([&] { KillTimer(d_->hwnd, kMenuPumpTimer); });
+    else
+        d_->modalPump.reset([] {});
+    if (!d_->created) return;
 
     NOTIFYICONDATAW nid{};
     nid.cbSize = sizeof(nid);
@@ -615,6 +617,8 @@ void TrayIcon::destroy() {
     d_->created = false;
     d_->callbackActive = false;
     d_->tooltip.clear();
+    g_menuPump = nullptr;
+    g_quitRequest = nullptr;
     g_handler = nullptr;
 }
 

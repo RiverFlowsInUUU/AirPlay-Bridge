@@ -85,7 +85,7 @@ public:
     // 和 showMenu 内部用的是同一个定时器/深度计数 —— 模态 MessageBox 的
     // 消息循环会把 WM_TIMER 派发到托盘窗口，心跳就能继续推 RTP。
     // 必须成对调用；推荐用下面的 ModalPumpGuard。
-    void beginModalPump();
+    bool beginModalPump();
     void endModalPump();
 
     // 窗口收到 WM_CLOSE 时回调（用户从任务管理器关它、或系统关机时）。
@@ -103,14 +103,17 @@ private:
 // RAII 包装：构造时接上心跳，析构时断开。任何 return / 异常路径都配平。
 class ModalPumpGuard {
 public:
-    explicit ModalPumpGuard(TrayIcon& tray) : tray_(tray) { tray_.beginModalPump(); }
-    ~ModalPumpGuard() { tray_.endModalPump(); }
+    explicit ModalPumpGuard(TrayIcon& tray) : tray_(tray) {
+        started_ = tray_.beginModalPump();
+    }
+    ~ModalPumpGuard() { if (started_) tray_.endModalPump(); }
 
     ModalPumpGuard(const ModalPumpGuard&) = delete;
     ModalPumpGuard& operator=(const ModalPumpGuard&) = delete;
 
 private:
     TrayIcon& tray_;
+    bool started_ = false;
 };
 
 } // namespace fxchain

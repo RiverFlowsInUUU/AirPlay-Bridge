@@ -93,7 +93,7 @@ TCP（控制/音频）+ UDP（时序）→ 设备
 - **I10** — 采集队列按 `peakEpoch` 分段，run 只混同代际样本；reset/exchange 前已取走的块持旧 window token，`lastLoudMs` 与代际确认在同一 mutex 内提交；mute discard 还用 `DrainGate` 清 WASAPI 自身旧缓冲。身份探测在每次 remembered-host 直连前重新执行。
 - **I11** — 接管切换前先持久化恢复意图；配置备份只接受完整 JSON，静音端点仅把明确不存在视为恢复成功。旧名字配置只恢复当前仍为虚拟设备的角色，物理角色不覆盖。
 - **I12** — 端点查询区分明确不存在与名称/COM 未知；原端点消失可终态处理，未知故障保留标记。remembered-host 直连每次执行有界身份 probe。
-- **I13** — 模态心跳只做一次快速回滚；完整 teardown、逐角色复核与配置刷盘必须回主循环执行。重复失败回调不重置快速尝试状态。
+- **I13** — 模态心跳只做一次快速回滚；完整 teardown、逐角色复核与配置刷盘必须回主循环执行。重复失败回调不重置快速尝试状态。托盘 modal timer/depth 由 Impl 状态机管理，SetTimer 失败不增 depth，destroy 先 reset。
 - **I14** — 配置查找必须 key-aware，数组字符串按转义解析；模态窗口所有错误退出都销毁 HWND；历史地址失效只能持续一轮扫描，扫描返回后必须复位。
 - **I15** — RTSP 待响应请求使用单一有界 FIFO；超限必须清队列、停 timer 并关闭会话，越界请求不得写网络。stop 的 TEARDOWN 走清理后的 best-effort 路径。
 - **I16** — mDNS PTR/SRV/TXT 必须按 service owner 与实例名关联，多实例时选首个完整实例，身份 probe 必须有 deviceId；owner/TXT 缓存有全局上限，合法 PTR 优先保留槽位。托盘回调执行期间吞掉新点击，Explorer 重启按 Impl 当前图标/tooltip 重建 NID。
