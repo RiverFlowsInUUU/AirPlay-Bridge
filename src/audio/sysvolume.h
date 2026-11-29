@@ -50,9 +50,10 @@ bool setSystemMuted(bool muted);
 std::string defaultRenderEndpointId();
 
 // 按端点 id 静音 / 取消静音。id 为空 = 退回当时的默认端点（旧行为，
-// 兼容旧配置）；指定的端点已不存在 = 返回 true 且什么都不做
+// 兼容旧配置）；指定的端点明确不存在 = 返回 true 且什么都不做
 // （端点没了静音状态随之作废，绝不去碰新默认端点上用户的设置）；
-// SetMute 真失败返回 false，调用方按既有约定保留标记重试。
+// COM/RPC/驱动等其它 GetDevice 失败或 SetMute 真失败返回 false，
+// 调用方按既有约定保留标记重试。
 bool setSystemMutedOn(bool muted, const std::string& endpointIdUtf8);
 
 // ---- 默认播放设备切换 ----

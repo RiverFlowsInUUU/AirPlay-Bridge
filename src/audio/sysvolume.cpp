@@ -231,7 +231,13 @@ bool setSystemMutedOn(bool muted, const std::string& endpointIdUtf8) {
     if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
                                 IID_PPV_ARGS(&en)))) return false;
     ComPtr<IMMDevice> dev;
-    if (FAILED(en->GetDevice(w.c_str(), &dev))) return true;   // 端点彻底不存在 → 无事可做
+    const HRESULT hrGet = en->GetDevice(w.c_str(), &dev);
+    if (FAILED(hrGet)) {
+        // 只有明确“端点不存在”才能视为恢复成功；COM/RPC/驱动瞬时失败
+        // 必须返回 false，让调用方保留静音恢复标记并稍后重试。
+        return hrGet == E_NOTFOUND || hrGet == HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+    }
+    if (!dev) return false;
     ComPtr<IAudioEndpointVolume> vol;
     if (FAILED(dev->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL, nullptr,
                              &vol))) return false;
@@ -394,6 +400,9 @@ bool setDefaultRenderDevice(const std::string& nameSubstring,
     auto restoreRole = [&](int role) {
         if (!canSet[role]) return true;   // 没有快照的角色从未被本事务修改
         const ERole r = static_cast<ERole>(role);
+        // 目标设置全部失败时，原角色通常根本没动过。先确认已恢复，
+        // 不能因同一个故障导致重设原值也失败就误报 rollbackFailed。
+        if (isRoleDefault(original[role], r)) return true;
         for (int attempt = 0; attempt < 5; ++attempt) {
             if (callSetDefaultEndpoint(original[role].c_str(), r) &&
                 isRoleDefault(original[role], r)) {

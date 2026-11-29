@@ -523,12 +523,25 @@ const std::string tmpPath = path + ".tmp";
 //   第三个参数是 bFailIfExists：传 FALSE = **允许覆盖**。
 //   必须覆盖 —— 否则 .bak 会永远停在第一次保存的那份，越用越旧。
 //   要的正是"上一次成功保存的内容"。
+//   但当前主文件如果是损坏 JSON，绝不能把它复制成 .bak：恢复写回失败时
+//   主文件会保持损坏，而无条件 CopyFile 会毁掉唯一完好的旧备份。
 //   失败不致命（只影响恢复能力），不能因此让保存失败。
-//   第一次保存时正式文件还不存在，CopyFile 失败，正常。
+//   第一次保存时正式文件还不存在，跳过备份，正常。
 {
-    const std::wstring wpath = acpToWide(path);
-    const std::wstring wbak  = acpToWide(path + ".bak");
-    CopyFileW(wpath.c_str(), wbak.c_str(), FALSE);
+    bool currentValid = false;
+    {
+        std::ifstream current(path, std::ios::binary);
+        if (current) {
+            std::stringstream cs;
+            cs << current.rdbuf();
+            currentValid = jsonBracesBalanced(cs.str());
+        }
+    }
+    if (currentValid) {
+        const std::wstring wpath = acpToWide(path);
+        const std::wstring wbak  = acpToWide(path + ".bak");
+        CopyFileW(wpath.c_str(), wbak.c_str(), FALSE);
+    }
 }
 
 // 同一目录内换名是原子的：要么旧文件完整、要么新文件完整，不存在半份。

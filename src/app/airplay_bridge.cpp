@@ -26,6 +26,7 @@
 #include "version.h"
 #include "capture_health.h"
 #include "tooltip_text.h"
+#include "peak_window.h"
 #include "oneshot_args.h"
 #include "capture_watchdog.h"
 #include "wasapi_capture.h"
@@ -1930,7 +1931,8 @@ std::atomic<uint64_t> g_clippedSamples{0};      // 峰值触顶（可能削波�
 // 排查「杂音/爆音」时必须知道**采集侧到底有多大电平** ——
 // 如果一直是 0 或接近 0，那问题在采集（比如把音频送到一个没接设备的
 // 数字输出上，系统几乎不渲染），而不在后续链路。
-std::atomic<int> g_peakWindowMax{0};
+// 代际 + mutex：reset/exchange 前已开始计算的旧回调不能把峰值写进新窗口。
+PeakWindow g_peakWindow;
 
 // 本地缓冲环的「最低水位」与「见底轮数」—— 爆音的另一半证据。
 //
@@ -2574,8 +2576,13 @@ struct Session {
     bool start(std::string& err, bool skipResolve = false) {
         (void)skipResolve;   // 扫描发生在调用方（tryConnect），这里只记录意图
         // 上一轮异步失败可能还没等到主循环收尾。先清干净，避免把接管、
-        // 采集线程或失败标志带进新会话。
-        if (needsCleanup.exchange(false)) teardown();
+        // 采集线程或失败标志带进新会话。teardown 会清 host 以触发下次 probe，
+        // 但本次 start 仍要使用调用方刚刚选定的目标，所以先保存再恢复。
+        const std::string hostBeforeCleanup = host;
+        if (needsCleanup.exchange(false)) {
+            teardown();
+            if (host.empty()) host = hostBeforeCleanup;
+        }
         // 开始建会话就意味着离开待机 —— 不清的话 standbyActive 会一直挂着，
         // 之后真掉线时自动重连那条路就是死的。
         clearStandbyState();
@@ -2846,6 +2853,7 @@ struct Session {
                 // 先测峰值，再决定要不要推数据。
                 // 推之前测是必须的 —— 送进 ring 的是立体声交错样本，
                 // 帧数 = 元素数 / 2，两个通道都要看，不然单边声道会漏。
+                const auto peakToken = g_peakWindow.beginUpdate();
                 int peak = 0;
                 const size_t samples = n * 2;
                 for (size_t i = 0; i < samples; ++i) {
@@ -2860,7 +2868,7 @@ struct Session {
                 const bool pushing = connected.load();
 
                 if (peak >= 32700) g_clippedSamples.fetch_add(1);
-                if (peak > g_peakWindowMax.load()) g_peakWindowMax.store(peak);
+                g_peakWindow.publish(peakToken, peak);
 
                 if (peak >= kSilencePeak) {
                     const long long tLoud = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -3059,6 +3067,22 @@ struct Session {
         //   时，原来会被当成物理设备再去切 CABLE，切不到就白折腾一趟。
         if (looksLikeVirtualSink(cur)) return;
 
+        // 先落盘“待恢复”意图，再执行切换。若进程在切换成功后、内存标记
+        // 建立前被强杀，下次启动仍能凭这份配置把默认设备切回来。
+        auto persistPreCapture = [&](const std::string& value) -> bool {
+            if (!cfg || cfgPath.empty()) return false;
+            BridgeConfig tmp;
+            if (!loadConfig(cfgPath, tmp)) return false;
+            tmp.preCaptureDevice = value;
+            return saveConfig(cfgPath, tmp);
+        };
+        if (!persistPreCapture(cur)) {
+            // 无法落盘恢复意图时保持本机输出，不执行切换；否则强杀窗口仍在。
+            logLine("无法保存默认设备恢复意图，本次不执行虚拟声卡接管");
+            takeoverUnavailable = true;
+            return;
+        }
+
         // 依次尝试已知的虚拟声卡（第一个能切过去的就用它）。
         // ★ 原来只写死 "CABLE Input"：装了 Voicemeeter、或把 VB-CABLE 改名、
         //   或只有别的虚拟驱动的用户，接管必然失败 → 退回「本机也出声」，
@@ -3072,18 +3096,14 @@ struct Session {
                 // 否则退出/断开后没有标记，本机输出可能永久停在虚拟端点。
                 savedRenderDevice = cur;
                 g_takeoverActive.store(true);
-                if (cfg && !cfgPath.empty()) {
-                    BridgeConfig tmp;
-                    loadConfig(cfgPath, tmp);
-                    tmp.preCaptureDevice = cur;
-                    saveConfig(cfgPath, tmp);
-                }
                 logLine("默认设备切换失败且回滚未完成，已保留恢复标记供下次启动重试");
                 takeoverUnavailable = true;
                 return;
             }
         }
         if (target.empty()) {
+            // 所有候选都干净失败，撤销切换前的待恢复意图。
+            persistPreCapture("");
             logLine("未找到虚拟声卡：无法隔离系统声音，它仍会送往电脑的输出设备");
             // 交给主循环弹一次气泡（Session 里拿不到 tray）。
             takeoverUnavailable = true;
@@ -3091,13 +3111,6 @@ struct Session {
         }
         savedRenderDevice = cur;
         g_takeoverActive.store(true);   // 见 g_takeoverActive 的说明
-        // 落盘记录，这样即使我们崩了，下次启动也能恢复
-        if (cfg && !cfgPath.empty()) {
-            BridgeConfig tmp;
-            loadConfig(cfgPath, tmp);
-            tmp.preCaptureDevice = cur;
-            saveConfig(cfgPath, tmp);
-        }
         // 日志写实际切到的设备名（候选里第一个命中的），不是写死的字符串。
         logLine("已接管：默认播放设备切到 " + getDefaultRenderDeviceName() +
                 "（原为 " + cur + "）");
@@ -3205,6 +3218,9 @@ struct Session {
         loop.reset();
         ring.reset();
         capture.reset();
+        // 下一次 remembered-host 直连必须重新执行节流身份 probe，
+        // 防止旧 IP 已被另一台 AirPlay 设备占用时静默连错设备。
+        host.clear();
     }
 
     // 进入待机：静音够久了，把整个会话拆掉让接收端屏幕熄灭。
@@ -3999,13 +4015,13 @@ int main(int argc, char** argv) {
                     muteNoSignalLogged = false;
                     // ★★ 必须在这里把峰值累积清零 —— 这是整个判据能否生效的前提。
                     //
-                    //   g_peakWindowMax 是 producer 线程**无条件**累积的
+                    //   g_peakWindow 是 producer 线程**无条件**累积的
                     //   （见上面那行），而 start() 的顺序是
                     //     开采集(:2186) → 起 producer(:2352) → 握手(:2419)
                     //   —— 采集和累积都**早于**握手完成。
                     //   而静音发生在 launched(true) 里，也就是握手之后。
                     //
-                    //   于是静音那一刻，g_peakWindowMax 里已经攒着握手期间
+                    //   于是静音那一刻，g_peakWindow 里已经攒着握手期间
                     //   （0.5~2 秒）的**静音前响亮帧**。不清它的话，连接后的
                     //   第一个 5 秒窗口必然读到 pk >= kSilencePeak，
                     //   计数器被重置成 0 —— 而默认待机也是 5 秒，
@@ -4017,7 +4033,7 @@ int main(int argc, char** argv) {
                     //   清零后第一个窗口只含静音后的电平：
                     //     fromWake 会话 → pk=0 → 计数 1 ≥ need=1 → 立刻撤销，
                     //     且发生在 t1 < 静音+5s，恒早于待机拆会话。
-                    g_peakWindowMax.store(0);
+                    g_peakWindow.reset();
                     // ★ 记下「静的是哪个端点」—— 恢复要按 id 找回。
                     //   setSystemMuted 操作的是**取的那一刻的默认端点**：
                     //   会话中途用户换了默认设备（或拔出触发自动迁移），
@@ -4946,6 +4962,8 @@ int main(int argc, char** argv) {
                             const size_t idx = static_cast<size_t>(sid - 1000);
                             if (idx >= discovered.size()) return;   // 包括"未找到设备"
 
+                            // 只有有效设备选择才恢复自动重连；取消/无设备保持原状态。
+                            userDisconnected = false;
                             sess.host = discovered[idx].host;
                             sess.deviceId = discovered[idx].deviceId;
                             sess.deviceName = discovered[idx].name;
@@ -5192,7 +5210,7 @@ int main(int argc, char** argv) {
                 // 实际挂机 10 小时就把 512KB 日志轮转掉，排查昨天的断连时
                 // 日志只剩半天。（2026-10-31 外部审查 P2-3。）
                 {
-                    const int pk = g_peakWindowMax.exchange(0);
+                    const int pk = g_peakWindow.exchange();
                     const bool loudNow = pk >= kSilencePeak;
                     if (loudNow != lastLevelLoud) {
                         logLine(std::string(loudNow ? "采集到声音（" : "采集转入静音（") +

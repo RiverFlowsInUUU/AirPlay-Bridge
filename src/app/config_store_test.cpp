@@ -348,6 +348,20 @@ int main() {
 
         checkInt(g_recoverFailCalls, 1, "写回失败应触发一次恢复失败通知");
 
+        // 恢复后再次保存也必须保留唯一好备份：损坏主文件不能被 Copy 成 .bak。
+        BridgeConfig changed = out;
+        changed.volume = 44;
+        check(!saveConfig(kFile, changed), "只读主文件再次保存应失败");
+        {
+            BridgeConfig bakAfter;
+            check(loadConfig(kFile + ".bak", bakAfter),
+                  "再次保存失败后 .bak 仍应可加载");
+            checkStr(bakAfter.lastDeviceId, "DEV-AAA",
+                     "再次保存失败后 .bak 仍是原设备");
+            checkInt(bakAfter.volume, 33,
+                     "再次保存失败后 .bak 音量仍是原值");
+        }
+
         SetFileAttributesW(std::wstring(kFile.begin(), kFile.end()).c_str(),
                            FILE_ATTRIBUTE_NORMAL);
         setConfigRecoverFailHook(nullptr);

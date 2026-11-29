@@ -3,6 +3,32 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.62] - 2026-11-29
+
+**中文**
+
+### 修复
+
+- 默认设备从未切换成功时，不再被误判为已接管。
+- 配置恢复写回失败后，再次保存不再覆盖唯一完好的备份。
+- 静音检测窗口不再被切换前的旧峰值污染。
+- 重新扫描并选择设备后，掉线仍会自动重连。
+- 音频服务瞬时故障不再清掉扬声器静音恢复标记。
+- 重连时重新核对设备身份，降低旧 IP 被占用时送错音频的风险。
+- 切换默认播放设备前先保存恢复意图，异常退出后可自动恢复。
+
+**English**
+
+### Fixed
+
+- A default-device switch that never succeeded is no longer mistaken for an active takeover.
+- Saving after a failed configuration recovery no longer overwrites the only valid backup.
+- Silence detection windows are no longer polluted by peaks from before a reset.
+- Automatic reconnection remains enabled after rescanning and selecting a device.
+- Transient audio-service failures no longer clear the speaker-mute recovery marker.
+- Reconnects re-check device identity, reducing the risk of sending audio to a different device that reused the old IP.
+- A recovery intent is saved before switching the default playback device, allowing automatic restoration after an abnormal exit.
+
 ## [1.5.61] - 2026-11-29
 
 **中文**

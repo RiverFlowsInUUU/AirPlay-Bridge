@@ -1,9 +1,23 @@
-# 外部审查整改报告（2026-11-28 起，最新 v1.5.61）
+# 外部审查整改报告（2026-11-28 起，最新 v1.5.62）
 
 ## 范围
 
 外部审查报告 19 条发现 + 6 条性能优化 + 5 条测试缺口，逐条核对后：
 11 条成立、5 条部分成立、3 条误报。本报告记录实际改动与验证结果。
+
+## v1.5.62 持续循环第二轮
+
+| 问题 | 复核结论 | 整改 |
+|---|---|---|
+| 默认设备从未切成功却建立假接管标记 | 成立；全部 Set 失败后恢复调用也失败被误报为路由残留 | `restoreRole()` 先确认原角色未变，只有真实偏离快照才补偿 |
+| 恢复写回失败后保存会覆盖唯一好 `.bak` | 成立；`saveConfig()` 无条件复制损坏主文件 | 备份前校验主 JSON，损坏时保留旧 `.bak`，并扩展 4b-2 回归 |
+| 峰值窗口 reset 与 producer 更新竞态 | 成立；旧回调峰值可污染静音后首窗 | 新增 `PeakWindow` 代际 + mutex，旧代际发布被丢弃 |
+| 重新扫描选择设备后未恢复自动重连 | 成立；该分支漏清 `userDisconnected` | 仅在有效设备选择回调内清零，取消/无设备保持原状态 |
+| `GetDevice` 任意失败被当成端点不存在 | 成立；瞬态 COM/RPC 失败会清静音恢复标记 | 仅 `E_NOTFOUND` / `ERROR_NOT_FOUND` 返回成功，其它失败保留标记 |
+| remembered-host 重连跳过身份 probe | 成立；`teardown()` 不清 host | teardown 清 host，下次直连重新执行节流 probe 并比对 deviceId |
+| 接管成功后才持久化恢复意图 | 成立；强杀窗口无恢复依据 | 切换前先写 `preCaptureDevice`；落盘失败则不切换，干净失败再撤销 |
+
+三角色原端点 ID 持久化与逐角色恢复仍挂账为 K5，本轮不宣称该风险已完全关闭。
 
 ## v1.5.61 持续循环第一轮
 
@@ -66,14 +80,15 @@
 
 - 构建：MSVC 19.51 / VS 2026 BuildTools，Release 全目标编译通过，只有既有 `fopen/getenv` 弃用警告。
 - 第一轮独立复核：finder 与 reviewer 一致确认 5 条问题；修复后 CTest 8/8，`run_gate` 4000+ 次并发断言通过，reviewer 最终确认“可发版”。
-- CTest：可写 `%TEMP%` 下 8/8 通过；`oneshot_args` 10/10 通过。默认短路径 `%TEMP%` 会让 `config_store` 的 `MoveFileExW` 返回 err=5，属本机环境问题，测试文件与实现均未改动。
+- 第二轮独立复核：finder 与 reviewer 一致确认 7 项小闭环；修复后 CTest 9/9，新增 `peak_window` 代际/并发测试通过，reviewer 最终确认“可提交、可发版”。三角色原 ID 恢复继续挂账 K5。
+- CTest：可写 `%TEMP%` 下 9/9 通过；`oneshot_args` 10/10 通过。默认短路径 `%TEMP%` 会让 `config_store` 的 `MoveFileExW` 返回 err=5，属本机环境问题，测试文件与实现均未改动。
 - 上游协议测试：`raop_core_tests`、`raop_loop_tests` 两套全部通过。
 - `check_docs.py`：仓库外 CWD 运行 27/27 全绿；三份 workflow YAML 解析通过。
 - 补丁 marker：5 行全部能在 `patches/upstream-airplay2-sender-cpp.patch` 中匹配；子模块补丁干净应用、覆盖 4 个文件。
 - ASan 配置：`AIRPLAY_BRIDGE_ASAN=ON` 时 `CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL`。
-- 产物版本：FileVersion/ProductVersion 均为 1.5.61。
+- 产物版本：FileVersion/ProductVersion 均为 1.5.62。
 - 运行冒烟：`--audio-devices` 与 `--list` 正常；扫描到 HomePod，当前默认输出为 Realtek，配置中无未恢复的接管标记。120 秒长连未完成：Harness 的进程包装未稳定返回，未把它记作通过。
 
 ## 交付边界
 
-- 本报告随 v1.5.61 代码提交；tag 推送后由 `release.yml` 构建安装包并发布。
+- 本报告随 v1.5.62 代码提交；tag 推送后由 `release.yml` 构建安装包并发布。

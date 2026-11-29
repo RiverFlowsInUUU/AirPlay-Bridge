@@ -574,7 +574,7 @@ void WasapiCapture::run(const AudioChunkCallback& cb) {
         // （这里原来还有一个 int peak 和逐样本求峰值 ——
         //   它是给已删除的 level.txt 打点用的，删掉打点后就成了死代码：
         //   算得出来、没有任何消费者，每个 chunk 白跑一遍取绝对值。
-        //   主程序侧的峰值统计在 airplay_bridge.cpp 的 g_peakWindowMax，
+        //   主程序侧的峰值统计在 airplay_bridge.cpp 的 PeakWindow，
         //   那才是「采集电平」日志用的那份。2026-10-18 外部审查发现。）
         for (size_t f = 0; f < frames; ++f) {
             int32_t l = take[f * 2 + 0];

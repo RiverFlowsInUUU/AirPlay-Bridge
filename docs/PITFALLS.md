@@ -83,6 +83,18 @@ sed -n '/kXxxLevels\[\]/,/};/p' src/app/airplay_bridge.cpp
 `producer.join()` 永久等待。现在用单一 `RunGate` CAS：Idle 才能转 Running，
 stop 一律转 StopRequested，重新 open 才 reset。
 
+### 损坏主文件不能覆盖唯一好备份
+
+`loadConfig()` 恢复写回失败时会保留“坏主文件 + 好 `.bak`”。随后
+`saveConfig()` 不能无条件把当前主文件复制成 `.bak`，否则再次保存会把
+唯一好备份一起毁掉。备份前必须校验当前 JSON 完整；损坏时保留旧 `.bak`。
+
+### 峰值窗口 reset 要隔离旧代际
+
+producer 可能已读完旧峰值、尚未发布时主线程 reset/exchange。只把最大值
+改成原子 CAS 仍不够，旧回调随后会把旧窗口峰值写进新窗口。现在 producer
+先取代际，reset/exchange 递增代际，旧代际发布直接丢弃。
+
 ### 不要给引擎的类加成员变量
 
 试过两次，导致堆损坏崩溃。加 `latencyMs_` 没事 —— 具体触发条件未查明，
