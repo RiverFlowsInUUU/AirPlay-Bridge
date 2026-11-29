@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: Apache-2.0
+//
+// mdns_records.h -- 按 owner/instance 关联 AirPlay PTR/SRV/TXT 记录。
+
+#pragma once
+
+#include <algorithm>
+#include <cctype>
+#include <cstdint>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace fxchain {
+namespace mdns_detail {
+
+inline uint16_t read16(const uint8_t* p) {
+    return static_cast<uint16_t>((p[0] << 8) | p[1]);
+}
+
+inline bool readName(const uint8_t* buf, size_t len, size_t& pos,
+                     std::string& out, int depth = 0) {
+    out.clear();
+    if (depth > 8) return false;
+    size_t p = pos;
+    bool jumped = false;
+    size_t after = pos;
+    while (p < len) {
+        const uint8_t label = buf[p];
+        if (label == 0) {
+            ++p;
+            if (!jumped) after = p;
+            pos = after;
+            return true;
+        }
+        if ((label & 0xC0) == 0xC0) {
+            if (p + 1 >= len) return false;
+            size_t offset = ((label & 0x3F) << 8) | buf[p + 1];
+            if (offset >= len) return false;
+            if (!jumped) { after = p + 2; jumped = true; }
+            std::string tail;
+            if (!readName(buf, len, offset, tail, depth + 1)) return false;
+            if (!out.empty() && !tail.empty()) out += '.';
+            out += tail;
+            pos = after;
+            return true;
+        }
+        ++p;
+        if (p + label > len) return false;
+        if (!out.empty()) out += '.';
+        out.append(reinterpret_cast<const char*>(buf + p), label);
+        p += label;
+    }
+    return false;
+}
+
+inline std::string lowerAscii(std::string s) {
+    std::transform(s.begin(), s.end(), s.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return s;
+}
+
+} // namespace mdns_detail
+
+// 本项目的单播 mDNS 查询 ID 固定为 0；响应必须回显 ID、QR=1，且问题区
+// 要么为空，要么唯一问题为 _airplay._tcp.local PTR IN。
+inline bool validMdnsResponseHeader(const uint8_t* buf, size_t len) {
+    using namespace mdns_detail;
+    if (!buf || len < 12 || read16(buf) != 0) return false;
+    if ((read16(buf + 2) & 0x8000) == 0) return false;   // QR=response
+    const uint16_t qd = read16(buf + 4);
+    if (qd > 1) return false;
+    if (qd == 0) return true;
+    size_t pos = 12;
+    std::string question;
+    if (!readName(buf, len, pos, question) || lowerAscii(question) != "_airplay._tcp.local")
+        return false;
+    if (pos + 4 > len) return false;
+    return read16(buf + pos) == 12 && read16(buf + pos + 2) == 1;
+}
+
+class MdnsAirPlayRecords {
+public:
+    void addPtr(const std::string& owner, const std::string& target) {
+        if (instance_.empty() && lower(owner) == "_airplay._tcp.local" &&
+            lower(target).ends_with("._airplay._tcp.local")) {
+            instance_ = target;
+            airPlay2_ = true;
+            refresh();
+        }
+    }
+
+    void addSrv(const std::string& owner, uint16_t port) {
+        srvByOwner_[lower(owner)] = port;
+        refresh();
+    }
+
+    void addTxt(const std::string& owner, const std::vector<uint8_t>& txt) {
+        const std::string key = lower(owner);
+        txtOwners_.insert(key);
+        auto& values = txtByOwner_[key];
+        size_t i = 0;
+        while (i < txt.size()) {
+            const uint8_t len = txt[i++];
+            if (i + len > txt.size()) break;
+            const std::string item(reinterpret_cast<const char*>(txt.data() + i), len);
+            i += len;
+            const size_t eq = item.find('=');
+            if (eq == std::string::npos) continue;
+            values[lower(item.substr(0, eq))] = item.substr(eq + 1);
+        }
+        refresh();
+    }
+
+    bool hasInstance() const { return !instance_.empty(); }
+    bool hasSrv() const { return hasSrv_; }
+    bool hasTxt() const { return hasTxt_; }
+    bool ready() const { return hasInstance() && hasSrv_ && hasTxt_; }
+    bool isAirPlay2() const { return airPlay2_; }
+    const std::string& instance() const { return instance_; }
+    uint16_t port() const { return port_; }
+    std::string txtValue(const std::string& key) const {
+        const auto it = selectedTxt_.find(lower(key));
+        return it == selectedTxt_.end() ? std::string() : it->second;
+    }
+
+private:
+    static std::string lower(std::string s) {
+        std::transform(s.begin(), s.end(), s.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return s;
+    }
+
+    void refresh() {
+        if (instance_.empty()) return;
+        const std::string key = lower(instance_);
+        const auto srv = srvByOwner_.find(key);
+        hasSrv_ = srv != srvByOwner_.end();
+        port_ = hasSrv_ ? srv->second : 0;
+        hasTxt_ = txtOwners_.find(key) != txtOwners_.end();
+        selectedTxt_.clear();
+        if (hasTxt_) {
+            const auto txt = txtByOwner_.find(key);
+            if (txt != txtByOwner_.end()) selectedTxt_ = txt->second;
+        }
+    }
+
+    std::string instance_;
+    bool airPlay2_ = false;
+    std::map<std::string, uint16_t> srvByOwner_;
+    std::map<std::string, std::map<std::string, std::string>> txtByOwner_;
+    std::set<std::string> txtOwners_;
+    std::map<std::string, std::string> selectedTxt_;
+    bool hasSrv_ = false;
+    bool hasTxt_ = false;
+    uint16_t port_ = 0;
+};
+
+} // namespace fxchain

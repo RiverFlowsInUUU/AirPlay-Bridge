@@ -3,6 +3,24 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.69] - 2026-11-29
+
+**中文**
+
+### 修复
+
+- mDNS 记录按服务和实例名关联，无关 TXT/SRV 不再污染设备身份；身份探测必须有 deviceId。
+- 托盘回调执行期间的新点击会被忽略，避免诊断或菜单等待期间嵌套重入。
+- Explorer 重启后按当前连接状态和 tooltip 重建托盘图标。
+
+**English**
+
+### Fixed
+
+- mDNS records are now correlated by service and instance, so unrelated TXT/SRV records cannot corrupt device identity; identity probes require a deviceId.
+- New tray clicks are ignored while a tray callback is running, preventing nested re-entry during diagnostics or menu waits.
+- The tray icon is rebuilt with the current connection state and tooltip after Explorer restarts.
+
 ## [1.5.68] - 2026-11-29
 
 **中文**

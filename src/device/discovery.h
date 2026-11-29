@@ -2,8 +2,8 @@
 //
 // discovery.h -- 通过 mDNS 发现局域网里的 AirPlay 设备。
 //
-// 做法：向 224.0.0.251:5353 发一条 PTR 查询（_airplay._tcp.local 与
-// _raop._tcp.local），收集应答里的 SRV/A/TXT 记录，组装成设备列表。
+// 做法：向目标 IP 发一条 PTR 查询（_airplay._tcp.local），收集应答里的
+// SRV/TXT 记录并按实例名关联，组装成设备列表。项目当前只承诺 AirPlay 2 发现。
 // 不依赖 Bonjour，只用一个 UDP socket。
 
 #pragma once
@@ -46,7 +46,8 @@ std::vector<AirPlayDevice> discoverAirPlayDevices(uint32_t timeoutMs = 2500);
 // 主线程停摆会掐断声音）。那条路径拿不到 TXT，固件与能力位就永远是空的，
 // 而「关于」和日志正要显示这两项。这里补一次单播查询，只花一次 UDP 往返。
 //
-// 返回 true 表示问到了（out 有效）。host 为空或没应答返回 false，out 不动。
+// 返回 true 表示问到了且带非空 deviceId（out 有效）。host 为空、没应答或
+// 缺身份字段返回 false，out 不动。
 bool probeAirPlayDevice(const std::string& host, AirPlayDevice& out,
                         uint32_t waitMs = 400);
 

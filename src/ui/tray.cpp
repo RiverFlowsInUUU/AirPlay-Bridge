@@ -268,16 +268,27 @@ struct TrayIcon::Impl {
     HICON current = nullptr;
     bool created = false;
     bool connected = false;
+    bool callbackActive = false;   // 正在派发托盘回调，吞掉期间新到的托盘点击
+    std::string tooltip;           // Explorer 重启时按当前状态重建 NID
     // 防重入：菜单弹出时 TrackPopupMenu 自带模态消息循环，
     // 期间若又有右键消息进来会再弹一层，可能把正在跑的会话拆掉。
     bool menuOpen = false;
 
     static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
-        // Explorer 重启：重新把图标挂上去
+        Impl* self = reinterpret_cast<Impl*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+        // Explorer 重启：按 Impl 当前图标/tooltip 重建，不用初始 NID。
         if (g_taskbarCreatedMsg != 0 && msg == g_taskbarCreatedMsg) {
-            if (g_haveNid) {
-                g_lastNid.hWnd = hwnd;
-                Shell_NotifyIconW(NIM_ADD, &g_lastNid);
+            if (self && self->created) {
+                NOTIFYICONDATAW nid{};
+                nid.cbSize = sizeof(nid);
+                nid.hWnd = hwnd;
+                nid.uID = ID_TRAY_ICON;
+                nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+                nid.uCallbackMessage = WM_TRAY_CALLBACK;
+                nid.hIcon = self->current;
+                copyWideTrunc(nid.szTip, 128, self->tooltip);
+                g_lastNid = nid;
+                if (Shell_NotifyIconW(NIM_ADD, &nid)) g_haveNid = true;
             }
             return 0;
         }
@@ -327,8 +338,14 @@ struct TrayIcon::Impl {
         }
 
         if (msg == WM_TRAY_CALLBACK) {
+            if (self && self->callbackActive) return 0;   // 回调期间的新点击不重入
             UINT ev = LOWORD(lp);
-            if (g_handler) {
+            if (g_handler && self) {
+                self->callbackActive = true;
+                struct CallbackGuard {
+                    bool& active;
+                    ~CallbackGuard() { active = false; }
+                } guard{self->callbackActive};
                 switch (ev) {
                     case WM_LBUTTONUP:   g_handler(TrayEvent::LeftClick);   break;
                     case WM_RBUTTONUP:   g_handler(TrayEvent::RightClick);  break;
@@ -374,6 +391,7 @@ bool TrayIcon::create(const std::string& tooltip) {
     d_->hwnd = CreateWindowExW(0, CLASS_NAME, L"AirPlay Bridge", 0,
                                0, 0, 0, 0, nullptr, nullptr, hInst, nullptr);
     if (!d_->hwnd) return false;
+    SetWindowLongPtrW(d_->hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(d_));
 
     // 菜单跟随系统深浅色（Windows 11 深色模式下原生菜单本来是白的）
     darkmode::applyToWindow(d_->hwnd, darkmode::isDark());
@@ -391,6 +409,7 @@ bool TrayIcon::create(const std::string& tooltip) {
     nid.uCallbackMessage = WM_TRAY_CALLBACK;
     nid.hIcon = d_->current;
     copyWideTrunc(nid.szTip, 128, tooltip);
+    d_->tooltip = tooltip;
 
     if (g_taskbarCreatedMsg == 0)
         g_taskbarCreatedMsg = RegisterWindowMessageW(L"TaskbarCreated");
@@ -426,6 +445,7 @@ void TrayIcon::setTooltip(const std::string& tooltip) {
     nid.uID = ID_TRAY_ICON;
     nid.uFlags = NIF_TIP;
     copyWideTrunc(nid.szTip, 128, tooltip);
+    d_->tooltip = tooltip;
     Shell_NotifyIconW(NIM_MODIFY, &nid);
 }
 
@@ -587,9 +607,14 @@ void TrayIcon::destroy() {
     if (d_->iconIdle)      DestroyIcon(d_->iconIdle);
     d_->iconConnected = d_->iconIdle = d_->current = nullptr;
 
-    if (d_->hwnd) DestroyWindow(d_->hwnd);
+    if (d_->hwnd) {
+        SetWindowLongPtrW(d_->hwnd, GWLP_USERDATA, 0);
+        DestroyWindow(d_->hwnd);
+    }
     d_->hwnd = nullptr;
     d_->created = false;
+    d_->callbackActive = false;
+    d_->tooltip.clear();
     g_handler = nullptr;
 }
 

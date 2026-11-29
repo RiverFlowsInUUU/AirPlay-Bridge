@@ -121,6 +121,18 @@ owner 并返回。
 弹窗并触发看门狗。模态心跳只允许一次快速回滚；完整拆除和清标记必须回到
 主循环。快速成功不写盘，主循环会重新逐角色复核，避免模态期间设备被改。
 
+### mDNS 记录必须按 owner/instance 关联
+
+同一 IP 会应答 `_airplay`、`_device-info` 等多种服务。任意 TXT 都当 AirPlay
+TXT 会提前结束查询或污染 deviceId/model。现在 PTR 只认 `_airplay` owner，
+SRV/TXT 按精确实例名缓存关联；probe 还要求 deviceId 非空才算身份验证。
+
+### 托盘回调期间要吞掉新点击
+
+`waitProcessPumping` 会派发全线程消息。托盘回调尚未返回时再来一个
+`WM_TRAY_CALLBACK`，可能绕过 `menuOpen` 嵌套菜单并重入会话操作。现在
+回调派发期间独立 `callbackActive` 守卫只吞托盘点击，WM_TIMER 心跳照常。
+
 ### RTSP 待响应队列必须有共同上限
 
 接收端保持 TCP 但不回控制响应时，feedback 仍会持续入队。两个并行 deque

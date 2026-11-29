@@ -14,6 +14,7 @@
 #define NOMINMAX
 
 #include "discovery.h"
+#include "mdns_records.h"
 
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -93,20 +94,6 @@ std::string toLower(std::string s) {
     return s;
 }
 
-std::string txtGet(const std::vector<uint8_t>& txt, const std::string& key) {
-    size_t i = 0;
-    while (i < txt.size()) {
-        uint8_t l = txt[i++];
-        if (i + l > txt.size()) break;
-        std::string s(reinterpret_cast<const char*>(txt.data() + i), l);
-        i += l;
-        auto eq = s.find('=');
-        if (eq != std::string::npos && toLower(s.substr(0, eq)) == key)
-            return s.substr(eq + 1);
-    }
-    return {};
-}
-
 // ---- 单播 mDNS 查询：向一个 IP 问 _airplay._tcp.local ----
 bool queryOne(SOCKET s, const std::string& ip, AirPlayDevice& out, uint32_t waitMs) {
     std::vector<uint8_t> pkt;
@@ -132,9 +119,8 @@ bool queryOne(SOCKET s, const std::string& ip, AirPlayDevice& out, uint32_t wait
                reinterpret_cast<sockaddr*>(&dst), sizeof(dst)) == SOCKET_ERROR)
         return false;
 
-    // 收集一段时间的应答，直到拿到 SRV（含端口）和 TXT（含 model）
-    bool gotSrv = false, gotTxt = false, gotInstance = false;
-    std::string instance;
+    // 按 owner/instance 关联记录；无关 TXT/SRV 不能提前满足或污染身份。
+    MdnsAirPlayRecords records;
     // GetTickCount() 是 32 位毫秒、约 49.7 天回绕 —— 回绕瞬间
     // `GetTickCount() + waitMs` 溢出成小值，循环一次都不执行，静默返回空结果。
     // 托盘程序「开机数周不重启」是常态，所以用 64 位版本。
@@ -146,7 +132,7 @@ bool queryOne(SOCKET s, const std::string& ip, AirPlayDevice& out, uint32_t wait
         FD_SET(s, &rd);
         timeval tv{0, static_cast<long>(waitMs > 200 ? 200 : waitMs) * 1000};
         if (select(0, &rd, nullptr, nullptr, &tv) <= 0) {
-            if (gotSrv && gotTxt) break;
+            if (records.ready()) break;
             continue;
         }
 
@@ -167,9 +153,11 @@ bool queryOne(SOCKET s, const std::string& ip, AirPlayDevice& out, uint32_t wait
         //
         //   同一台设备有多个 IP（有线 + WiFi）的重复条目问题不在这里：
         //   那要靠"按 deviceId 去重"解决，是另一件事，见 filterDevices。
-        if (from.sin_addr.s_addr != dst.sin_addr.s_addr) {
+        if (from.sin_addr.s_addr != dst.sin_addr.s_addr ||
+            from.sin_port != htons(5353)) {
             continue;
         }
+        if (!validMdnsResponseHeader(buf, static_cast<size_t>(got))) continue;
 
         size_t pos = 12;
         uint16_t qd = r16(buf + 4);
@@ -200,79 +188,46 @@ bool queryOne(SOCKET s, const std::string& ip, AirPlayDevice& out, uint32_t wait
             const uint8_t* rd = buf + pos;
             pos += rdlen;
 
-            std::string lname = toLower(rname);
-
             if (rtype == 12) {                       // PTR -> 实例名
-                // ★ 压缩指针按**整报文**坐标解析，不能把 rdata 窗口当世界。
-                //   RFC 1035 允许 rdata 里的名字用指针指向报文内**任意**位置
-                //   （典型：实例名的后半段压到 offset 12 起的问题区）。
-                //   原来传 (rd, rdlen) 给 readName：合法的跨区指针要么因
-                //   off >= len 被截断（设备名只剩实例标签、丢了尾巴），
-                //   要么指进 rdata 窗口内部把随机字节拼成乱码尾巴。
-                //   自限：depth<=8、边界检查完备，不崩不越界 —— 表现只是
-                //   设备名偶发缺尾巴 / 带一小段乱码。
-                //   （2026-10-24 二次全面复审 N5）
+                // 压缩指针按整报文坐标解析；owner/service 由 accumulator 过滤。
                 size_t p = static_cast<size_t>(rd - buf);
-                std::string target = readName(buf, got, p);
-                if (!target.empty() && instance.empty()) {
-                    instance = target;
-                    gotInstance = true;
-                    out.name = target;
-
-                    // ★ DNS 名字**大小写不敏感**，设备回什么写法都可能：
-                    //   "_AirPlay._TCP.local"（苹果设备常见）、"_airplay._tcp.local"、
-                    //   以及各种混写。原来只 find 小写形式，剥不掉尾巴 ——
-                    //   菜单里就是一台叫「客厅 HomePod._AirPlay._TCP.local」的设备。
-                    //   （2026-10-23 外部审查 P3，2026-10-24 修）
-                    std::string lower = out.name;
-                    for (char& c : lower) {
-                        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-                    }
-                    auto dot = lower.find("._airplay._tcp.local");
-                    if (dot == std::string::npos)
-                        dot = lower.find("._raop._tcp.local");
-                    // 用 lower 里找到的位置去切原串：两者等长、逐字节对齐。
-                    if (dot != std::string::npos) out.name = out.name.substr(0, dot);
-                    out.isAirPlay2 = true;
-                }
+                records.addPtr(rname, readName(buf, got, p));
             } else if (rtype == 33 && rdlen >= 6) {  // SRV -> 端口
-                out.port = r16(rd + 4);
-                gotSrv = true;
+                records.addSrv(rname, r16(rd + 4));
             } else if (rtype == 16) {                // TXT -> model / deviceid
-                std::vector<uint8_t> txt(rd, rd + rdlen);
-                std::string model = txtGet(txt, "model");
-                std::string devid = txtGet(txt, "deviceid");
-                // 只接受真正的型号标识，忽略 _device-info 里的 BoardID（如 B520AP）
-                if (model.rfind("AudioAccessory", 0) == 0 ||
-                    model.rfind("AppleTV", 0) == 0) {
-                    out.model = model;
-                }
-                if (!devid.empty()) out.deviceId = devid;
-
-                // 固件与能力位（诊断用，不参与决策）。
-                // ★ 只在非空时覆盖：一次发现会先后收到 _airplay._tcp 和
-                //   _raop._tcp 两条 TXT，后者没有 osvers/features 这些键，
-                //   无条件赋值会把先拿到的值冲成空字符串。
-                const std::string osv = txtGet(txt, "osvers");
-                if (!osv.empty()) out.osvers = osv;
-                const std::string srcv = txtGet(txt, "srcvers");
-                if (!srcv.empty()) out.srcvers = srcv;
-                const std::string feat = txtGet(txt, "features");
-                if (!feat.empty()) out.features = feat;
-                const std::string fx = txtGet(txt, "fex");
-                if (!fx.empty()) out.fex = fx;
-                gotTxt = true;
+                records.addTxt(rname, std::vector<uint8_t>(rd, rd + rdlen));
             }
         }
 
-        if (gotSrv && gotTxt) break;
+        if (records.ready()) break;   // Instance + SRV + TXT；probe 身份由调用方额外校验
+    }
+
+    if (records.hasInstance()) {
+        out.name = records.instance();
+        std::string lower = toLower(out.name);
+        const auto dot = lower.find("._airplay._tcp.local");
+        if (dot != std::string::npos) out.name = out.name.substr(0, dot);
+        out.isAirPlay2 = records.isAirPlay2();
+    }
+    if (records.hasSrv()) out.port = records.port();
+    if (records.hasTxt()) {
+        const std::string model = records.txtValue("model");
+        if (model.rfind("AudioAccessory", 0) == 0 ||
+            model.rfind("AppleTV", 0) == 0) {
+            out.model = model;
+        }
+        out.deviceId = records.txtValue("deviceid");
+        out.osvers = records.txtValue("osvers");
+        out.srcvers = records.txtValue("srcvers");
+        out.features = records.txtValue("features");
+        out.fex = records.txtValue("fex");
     }
 
     out.host = ip;
     if (out.port == 0) out.port = 7000;
     out.isHomePod = out.model.rfind("AudioAccessory", 0) == 0;
     out.isAppleTV = out.model.rfind("AppleTV", 0) == 0;
-    return gotInstance || gotSrv || gotTxt;
+    return records.ready();
 }
 
 // 拿本机一个非回环 IPv4 网段。
@@ -533,7 +488,7 @@ bool probeAirPlayDevice(const std::string& host, AirPlayDevice& out, uint32_t wa
     local.sin_port = htons(0);   // 单播不需要绑 5353
     if (bind(s, reinterpret_cast<sockaddr*>(&local), sizeof(local)) == 0) {
         AirPlayDevice d;
-        if (queryOne(s, host, d, waitMs)) {
+        if (queryOne(s, host, d, waitMs) && !d.deviceId.empty()) {
             out = std::move(d);
             ok = true;
         }

@@ -4213,8 +4213,8 @@ int main(int argc, char** argv) {
             sess.deviceFirmware.clear();
             AirPlayDevice probed;
             if (probeAirPlayDevice(sess.host, probed, quickProbe ? 150 : 400)) {
-                if (!probed.deviceId.empty() && !sess.deviceId.empty() &&
-                    probed.deviceId != sess.deviceId) {
+                if (!sess.deviceId.empty() &&
+                    (probed.deviceId.empty() || probed.deviceId != sess.deviceId)) {
                     logLine("注意: " + sess.host + " 上应答的设备与上次记录的不是同一台（" +
                             probed.deviceId + " != " + sess.deviceId + "），改走扫描");
                     sess.directHostInvalidated.store(true);
