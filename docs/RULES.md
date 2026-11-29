@@ -336,7 +336,7 @@ CI 每次 push 都跑（`.github/workflows/check-docs.yml`），
 - **修「某一类模态窗口」时要列全** —— 同一个病踩过两次：v1.2.13 修了「打开菜单」，
   漏了「菜单回调里弹的窗」（v1.4.8 才补）。见 [PITFALLS.md](PITFALLS.md)。
 - **模态心跳也要及时处理失败** —— `pumpNonBlocking()` 只做一次快速回滚，
-  完整 teardown/stop/join/刷盘回主循环；快速尝试状态只能由 false→true 的新失败重置。托盘 modal timer/depth 与菜单/心跳/退出回调均归 Impl，SetTimer 失败不增 depth，destroy 先清回调/reset。
+  完整 teardown/stop/join/刷盘回主循环；快速尝试状态只能由 false→true 的新失败重置。托盘 modal timer/depth、菜单/心跳/退出回调与 NID 状态均归 Impl，SetTimer 失败不增 depth，destroy 先清回调/reset。
 - **RTSP pending 必须单一有界 FIFO** —— 超限清队列、停 timer、关闭会话，越界请求不写网络；stop 的 TEARDOWN 不等待响应。
 - **mDNS 必须按 owner/instance 关联** —— 无关 TXT/SRV 不满足 AirPlay 记录，身份 probe 必须有 deviceId；owner/TXT 全局缓存有上限，合法 PTR 优先保留槽位；托盘回调期间吞掉新点击但不吞 WM_TIMER。
 - **采集 run/stop 用单一原子状态机** —— 禁止 `guard -> store(true)` 两段式。

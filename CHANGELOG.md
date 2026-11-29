@@ -3,6 +3,22 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.74] - 2026-11-29
+
+**中文**
+
+### 修复
+
+- 托盘图标注册状态改为每个实例独立保存，Explorer 重启或一个实例创建失败时不再影响其它托盘实例。
+- 重挂失败仍保留本实例的删除依据，后续可继续重试或安全销毁。
+
+**English**
+
+### Fixed
+
+- Tray icon registration state is now stored per instance, so Explorer restarts or a creation failure in one instance no longer affect other tray instances.
+- A failed re-registration retains the instance's deletion basis, allowing later retries or safe destruction.
+
 ## [1.5.73] - 2026-11-29
 
 **中文**

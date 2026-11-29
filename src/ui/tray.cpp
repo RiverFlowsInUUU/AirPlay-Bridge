@@ -31,8 +31,6 @@ constexpr UINT     kMenuPumpMs    = 10;
 // Explorer 重启后会广播这条消息（消息号是动态的，必须运行时取）。
 // 收到它要重新 Shell_NotifyIcon(NIM_ADD)，否则托盘图标永久消失。
 UINT g_taskbarCreatedMsg = 0;
-NOTIFYICONDATAW g_lastNid{};      // 记住最后一次注册的参数，便于重建
-bool g_haveNid = false;
 constexpr UINT ID_TRAY_ICON     = 1;
 
 // 让 Windows 知道"这是哪个应用"。
@@ -260,6 +258,7 @@ struct TrayIcon::Impl {
     HICON current = nullptr;
     bool created = false;
     bool connected = false;
+    bool haveNid = false;   // 是否曾成功注册；TaskbarCreated 重挂失败时保留
     bool callbackActive = false;   // 正在派发托盘回调，吞掉期间新到的托盘点击
     std::string tooltip;           // Explorer 重启时按当前状态重建 NID
     // 防重入：菜单弹出时 TrackPopupMenu 自带模态消息循环，
@@ -289,8 +288,7 @@ struct TrayIcon::Impl {
                 nid.uCallbackMessage = WM_TRAY_CALLBACK;
                 nid.hIcon = self->current;
                 copyWideTrunc(nid.szTip, 128, self->tooltip);
-                g_lastNid = nid;
-                if (Shell_NotifyIconW(NIM_ADD, &nid)) g_haveNid = true;
+                if (Shell_NotifyIconW(NIM_ADD, &nid)) self->haveNid = true;
             }
             return 0;
         }
@@ -419,11 +417,9 @@ bool TrayIcon::create(const std::string& tooltip) {
     if (!Shell_NotifyIconW(NIM_ADD, &nid)) {
         // 失败路径必须自己收拾：destroy() 会因为 created==false 直接返回，
         // 把这些资源全漏掉。
-        // ★ 只有 NIM_ADD 成功才记住参数 —— 失败时留着 g_lastNid 是残骸，
-        //   后续维护一旦去掉 g_haveNid 守卫就会拿一份没注册过的 nid 去重挂。
+        // 只有 NIM_ADD 成功才把本实例标记为已注册。
         //   （2026-11-28 外部审查 P2-10）
-        g_lastNid = NOTIFYICONDATAW{};
-        g_haveNid = false;
+        d_->haveNid = false;
         if (d_->iconConnected) DestroyIcon(d_->iconConnected);
         if (d_->iconIdle)      DestroyIcon(d_->iconIdle);
         d_->iconConnected = d_->iconIdle = d_->current = nullptr;
@@ -436,9 +432,8 @@ bool TrayIcon::create(const std::string& tooltip) {
         return false;
     }
 
-    // NIM_ADD 成功，记住参数供 Explorer 重启后重挂
-    g_lastNid = nid;
-    g_haveNid = true;
+    // NIM_ADD 成功，记录本实例已注册；Explorer 重启时按当前状态重建。
+    d_->haveNid = true;
     d_->created = true;
     return true;
 }
@@ -611,7 +606,7 @@ void TrayIcon::destroy() {
     nid.hWnd = d_->hwnd;
     nid.uID = ID_TRAY_ICON;
     Shell_NotifyIconW(NIM_DELETE, &nid);
-    g_haveNid = false;
+    d_->haveNid = false;
 
     if (d_->dotGreen) { DeleteObject(d_->dotGreen); d_->dotGreen = nullptr; }
     if (d_->dotGray)  { DeleteObject(d_->dotGray);  d_->dotGray  = nullptr; }

@@ -136,7 +136,8 @@ SRV/TXT 按精确实例名缓存关联；probe 还要求 deviceId 非空才算�
 回调派发期间独立 `callbackActive` 守卫只吞托盘点击，WM_TIMER 心跳照常。
 模态 timer/depth 必须放在 Impl 状态机：SetTimer 失败不增 depth，showMenu
 用 RAII guard 配平，destroy 先 KillTimer/reset 再销毁 HWND。菜单、心跳、
-退出回调也必须归 Impl，不能再用进程级 static，否则多实例会互相清空。
+退出回调与 NID 注册状态也必须归 Impl，不能再用进程级 static，否则多实例
+会互相清空；TaskbarCreated 按当前 icon/tooltip 重建，不依赖旧 NID 快照。
 
 ### RTSP 待响应队列必须有共同上限
 
