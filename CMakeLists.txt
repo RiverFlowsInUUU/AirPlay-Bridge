@@ -42,7 +42,7 @@ endif()
 # 2026-10-24：同一个 PROJECT_VERSION 现在还喂给 exe 的 VERSIONINFO 资源
 # （见 src/icons/bridge.rc），资源管理器「属性 → 详细信息」才不空白。
 # 仍是单一来源 —— 资源文件里不另存一份版本号。
-project(airplay_bridge VERSION 1.5.64 LANGUAGES CXX)
+project(airplay_bridge VERSION 1.5.65 LANGUAGES CXX)
 
 if(AIRPLAY_BRIDGE_ASAN)
     add_compile_options(/fsanitize=address /Zi)
@@ -238,3 +238,19 @@ if(MSVC)
     target_compile_options(endpoint_status_test PRIVATE /W3 /utf-8)
 endif()
 add_test(NAME endpoint_status COMMAND endpoint_status_test)
+
+# 采集队列分段/代际/丢尾逻辑。
+add_executable(capture_queue_test src/audio/capture_queue_test.cpp)
+target_include_directories(capture_queue_test PRIVATE src/audio)
+if(MSVC)
+    target_compile_options(capture_queue_test PRIVATE /W3 /utf-8)
+endif()
+add_test(NAME capture_queue COMMAND capture_queue_test)
+
+# WASAPI discard 后的设备缓冲排空代际。
+add_executable(drain_gate_test src/audio/drain_gate_test.cpp)
+target_include_directories(drain_gate_test PRIVATE src/audio)
+if(MSVC)
+    target_compile_options(drain_gate_test PRIVATE /W3 /utf-8)
+endif()
+add_test(NAME drain_gate COMMAND drain_gate_test)

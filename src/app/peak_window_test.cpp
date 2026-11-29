@@ -31,7 +31,7 @@ int main() {
     {
         PeakWindow window;
         const auto token = window.beginUpdate();
-        window.publish(token, 10);
+        check(window.publish(token, 10), "当前代际发布被接受");
         window.publish(token, 30);
         window.publish(token, 20);
         check(window.exchange() == 30, "取窗口最大峰值");
@@ -44,7 +44,11 @@ int main() {
         const auto oldToken = window.beginUpdate();
         window.publish(oldToken, 100);
         window.reset();
-        window.publish(oldToken, 200);
+        check(!window.publish(oldToken, 200), "reset 后旧代际发布被拒绝");
+        bool acceptedCallback = false;
+        check(!window.publishAccepted(oldToken, 300, [&] { acceptedCallback = true; }),
+              "旧代际 accepted 回调被拒绝");
+        check(!acceptedCallback, "旧代际不得执行 lastLoudMs 等效回调");
         check(window.exchange() == 0, "reset 前旧峰值不能污染新窗口");
 
         const auto oldToken2 = window.beginUpdate();

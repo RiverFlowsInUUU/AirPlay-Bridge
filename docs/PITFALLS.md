@@ -91,9 +91,11 @@ stop 一律转 StopRequested，重新 open 才 reset。
 
 ### 峰值窗口 reset 要隔离旧代际
 
-producer 可能已读完旧峰值、尚未发布时主线程 reset/exchange。只把最大值
-改成原子 CAS 仍不够，旧回调随后会把旧窗口峰值写进新窗口。现在 producer
-先取代际，reset/exchange 递增代际，旧代际发布直接丢弃。
+producer 可能已读完旧峰值、尚未发布时主线程 reset/exchange；样本也可能
+已在采集队列排队、reset 后才回调。只把最大值改成原子 CAS 仍不够。现在
+采集队列按 `peakEpoch` 分段，run 只混同代际段；旧块仍可播放但持无效
+window token，`lastLoudMs` 与代际确认在同一 mutex 内提交。mute discard
+额外清音频队列，并用 `DrainGate` 排空 WASAPI 自身旧缓冲。
 
 ### 三角色恢复不能只认 eConsole
 

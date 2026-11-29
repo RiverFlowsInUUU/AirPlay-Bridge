@@ -2874,11 +2874,11 @@ struct Session {
             DWORD producerTask = 0;
             HANDLE producerMmcss =
                 AvSetMmThreadCharacteristicsW(L"Pro Audio", &producerTask);
-            capture->run([this, needResample](const int16_t* d, size_t n) {
+            capture->run([this, needResample](const int16_t* d, size_t n,
+                                             uint64_t windowToken) {
                 // 先测峰值，再决定要不要推数据。
                 // 推之前测是必须的 —— 送进 ring 的是立体声交错样本，
                 // 帧数 = 元素数 / 2，两个通道都要看，不然单边声道会漏。
-                const auto peakToken = g_peakWindow.beginUpdate();
                 int peak = 0;
                 const size_t samples = n * 2;
                 for (size_t i = 0; i < samples; ++i) {
@@ -2893,14 +2893,13 @@ struct Session {
                 const bool pushing = connected.load();
 
                 if (peak >= 32700) g_clippedSamples.fetch_add(1);
-                g_peakWindow.publish(peakToken, peak);
-
-                if (peak >= kSilencePeak) {
+                g_peakWindow.publishAccepted(windowToken, peak, [&] {
+                    if (peak < kSilencePeak) return;
                     const long long tLoud = std::chrono::duration_cast<std::chrono::milliseconds>(
                                          std::chrono::steady_clock::now().time_since_epoch())
                                          .count();
                     lastLoudMs.store(tLoud);
-                }
+                });
                 if (!needResample) {
                     // 设备本来就是 44.1k，直接送。
                     // ★ 只在已连接时才推 —— 见下方 resampler 分支的说明。
@@ -2937,7 +2936,7 @@ struct Session {
                         g_ringDroppedFrames.fetch_add(resampleBuf.size() / 2);
                     }
                 }
-            });
+            }, [] { return g_peakWindow.beginUpdate(); });
             if (producerMmcss) AvRevertMmThreadCharacteristics(producerMmcss);
         });
 
@@ -3336,7 +3335,8 @@ struct Session {
             //   累计也很快过线 —— 两头都兼顾。
             auto lastCb = std::chrono::steady_clock::now();
             double loudMs = 0.0;
-            standbyEar->run([this, &lastCb, &loudMs](const int16_t* d, size_t n) {
+            standbyEar->run([this, &lastCb, &loudMs](const int16_t* d, size_t n,
+                                                    uint64_t /*windowToken*/) {
                 int peak = 0;
                 const size_t samples = n * 2;
                 for (size_t i = 0; i < samples; ++i) {
@@ -3362,7 +3362,7 @@ struct Session {
                                          now.time_since_epoch())
                                          .count());
                 }
-            });
+            }, [] { return uint64_t{0}; });
             if (earMmcss) AvRevertMmThreadCharacteristics(earMmcss);
         });
     }
@@ -4104,7 +4104,10 @@ int main(int argc, char** argv) {
                     //   清零后第一个窗口只含静音后的电平：
                     //     fromWake 会话 → pk=0 → 计数 1 ≥ need=1 → 立刻撤销，
                     //     且发生在 t1 < 静音+5s，恒早于待机拆会话。
-                    g_peakWindow.reset();
+                    if (sess.capture)
+                        sess.capture->discardQueuedAudio([&] { g_peakWindow.reset(); });
+                    else
+                        g_peakWindow.reset();
                     // ★ 记下「静的是哪个端点」—— 恢复要按 id 找回。
                     //   setSystemMuted 操作的是**取的那一刻的默认端点**：
                     //   会话中途用户换了默认设备（或拔出触发自动迁移），
@@ -5268,7 +5271,11 @@ int main(int argc, char** argv) {
                 // 实际挂机 10 小时就把 512KB 日志轮转掉，排查昨天的断连时
                 // 日志只剩半天。（2026-10-31 外部审查 P2-3。）
                 {
-                    const int pk = g_peakWindow.exchange();
+                    int pk = 0;
+                    if (sess.capture)
+                        sess.capture->advancePeakEpoch([&] { pk = g_peakWindow.exchange(); });
+                    else
+                        pk = g_peakWindow.exchange();
                     const bool loudNow = pk >= kSilencePeak;
                     if (loudNow != lastLevelLoud) {
                         logLine(std::string(loudNow ? "采集到声音（" : "采集转入静音（") +

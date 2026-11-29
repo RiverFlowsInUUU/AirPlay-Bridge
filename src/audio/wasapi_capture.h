@@ -31,7 +31,11 @@
 
 namespace fxchain {
 
-using AudioChunkCallback = std::function<void(const int16_t* data, size_t frames)>;
+// windowToken 在 run() 取出队列数据的同一临界区内捕获；上层峰值窗口
+// 据此丢弃 reset/exchange 前已取走、但回调尚未完成的旧样本。
+using AudioChunkCallback = std::function<void(const int16_t* data, size_t frames,
+                                              uint64_t windowToken)>;
+using AudioChunkTokenSource = std::function<uint64_t()>;
 
 enum class CaptureMode {
     AllDevices,    // 所有活动输出设备混音（**未启用**，见文件头说明）
@@ -67,7 +71,16 @@ public:
     bool open(std::string* errOut = nullptr);
 
     // 开始采集，数据通过 cb 推送。阻塞直到 stop()。
-    void run(const AudioChunkCallback& cb);
+    // tokenSource 与取队列数据在同一 epoch 临界区内调用，保证旧块带旧 token。
+    void run(const AudioChunkCallback& cb, const AudioChunkTokenSource& tokenSource);
+
+    // 丢弃当前排队音频并推进采集 epoch；onDiscarded 在同一临界区内执行，
+    // 供上层同步 reset 峰值窗口，消除 discard 与 reset 之间的新样本间隙。
+    void discardQueuedAudio(const std::function<void()>& onDiscarded = {});
+
+    // 健康窗口 exchange 用：推进 peakEpoch 但不清音频队列；旧块仍播放，
+    // 不过不进入新峰值窗口。onAdvanced 在同一 epoch 临界区内执行。
+    void advancePeakEpoch(const std::function<void()>& onAdvanced = {});
 
     void stop();
 

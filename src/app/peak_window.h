@@ -8,21 +8,30 @@
 #include <atomic>
 #include <cstdint>
 #include <mutex>
+#include <utility>
 
 namespace fxchain {
 
 class PeakWindow {
 public:
-    // producer 在计算峰值前取代际；reset/exchange 后代际变化，
-    // 旧回调即使随后才发布也会被丢弃。
+    // 调用方在取出采集数据的同一临界区内取代际；reset/exchange 后代际变化，
+    // 已取走但尚未发布的旧回调会被丢弃。
     std::uint64_t beginUpdate() const {
         return generation_.load(std::memory_order_acquire);
     }
 
-    void publish(std::uint64_t generation, int peak) {
+    template <typename OnAccepted>
+    bool publishAccepted(std::uint64_t generation, int peak, OnAccepted&& onAccepted) {
         std::lock_guard<std::mutex> lk(mutex_);
-        if (generation != generation_.load(std::memory_order_relaxed)) return;
+        if (generation != generation_.load(std::memory_order_relaxed)) return false;
         maxPeak_ = (std::max)(maxPeak_, peak);
+        // 与 reset/exchange 同一 mutex：接受后代际不会在回调 store 前变化。
+        std::forward<OnAccepted>(onAccepted)();
+        return true;
+    }
+
+    bool publish(std::uint64_t generation, int peak) {
+        return publishAccepted(generation, peak, [] {});
     }
 
     int exchange() {

@@ -3,6 +3,24 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.65] - 2026-11-29
+
+**中文**
+
+### 修复
+
+- 静音与采集健康窗口不再被重置前已经排队的旧音频样本污染。
+- 旧代际样本不再延长静音待机计时；健康窗口切换时仍保留可播放音频。
+- 多路采集不会把不同代际的样本混合成同一个峰值窗口。
+
+**English**
+
+### Fixed
+
+- Silence and capture-health windows are no longer polluted by queued audio from before a reset.
+- Stale-generation samples no longer extend silence standby timing; health-window rotation still preserves playable audio.
+- Multi-device capture no longer mixes samples from different generations into one peak window.
+
 ## [1.5.64] - 2026-11-29
 
 **中文**

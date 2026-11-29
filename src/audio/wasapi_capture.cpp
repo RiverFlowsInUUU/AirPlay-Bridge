@@ -15,6 +15,8 @@
 #define NOMINMAX
 
 #include "wasapi_capture.h"
+#include "capture_queue.h"
+#include "drain_gate.h"
 
 #include <windows.h>
 #include <avrt.h>
@@ -28,6 +30,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -105,6 +108,7 @@ struct DeviceCapture {
     HANDLE        event     = nullptr;
     std::string   name;
             std::atomic<bool> running{false};
+        DrainGate      drainGate;         // discard 后先排空 WASAPI 自身缓冲
         std::atomic<long> lastError_{0};   // 最近一次运行中失败的 HRESULT（0 = 正常）
         std::atomic<int>  failures{0};     // 运行中失败次数（供上层判断）
 
@@ -225,21 +229,20 @@ struct DeviceCapture {
     }
 };
 
-// ---- 每台设备的数据队列（生产者写、主循环读，用锁保护足够） ----
-struct DeviceQueue {
-    std::mutex           m;
-    std::vector<int16_t> buf;                 // 交错立体声
-    size_t               maxSamples = 44100 * 2 * 2;   // 最多缓存 2 秒
-};
-
 } // namespace
 
 // ============================================================
 struct WasapiCapture::Impl {
     ComPtr<IMMDeviceEnumerator> enumerator;
     std::vector<std::unique_ptr<DeviceCapture>> devices;
-    std::vector<std::unique_ptr<DeviceQueue>>   queues;
+    std::vector<std::unique_ptr<CaptureQueue>> queues;
     uint32_t rate = 44100;
+    // audioEpoch 只在 mute discard 时推进：旧 pull 跨 discard 后整块丢弃。
+    // peakEpoch 在 mute discard 与健康 exchange 时推进：旧音频仍可播放，
+    // 但不再计入新峰值窗口/静音计时。run 不跨 peakEpoch 混音。
+    std::mutex epochMutex;
+    std::atomic<uint64_t> audioEpoch{0};
+    std::atomic<uint64_t> peakEpoch{0};
 };
 
 WasapiCapture::WasapiCapture(WasapiCaptureConfig cfg) : cfg_(cfg) {
@@ -390,7 +393,7 @@ bool WasapiCapture::open(std::string* errOut) {
 
     impl_->rate = impl_->devices[0]->mixFormat->nSamplesPerSec;
     for (size_t i = 0; i < impl_->devices.size(); ++i)
-        impl_->queues.push_back(std::make_unique<DeviceQueue>());
+        impl_->queues.push_back(std::make_unique<CaptureQueue>());
 
     return true;
 }
@@ -412,7 +415,8 @@ uint32_t WasapiCapture::deviceSampleRate() const {
 
 uint32_t WasapiCapture::deviceChannels() const { return 2; }
 
-void WasapiCapture::run(const AudioChunkCallback& cb) {
+void WasapiCapture::run(const AudioChunkCallback& cb,
+                        const AudioChunkTokenSource& tokenSource) {
     if (!impl_ || impl_->devices.empty()) return;
 
     // ★ 用 CAS 原子声明 Run：stop() 先到时状态已是 StopRequested，
@@ -469,7 +473,7 @@ void WasapiCapture::run(const AudioChunkCallback& cb) {
             } mmcss{AvSetMmThreadCharacteristicsW(L"Pro Audio", &mmcssTask)};
 
             DeviceCapture* dc = impl_->devices[i].get();
-            DeviceQueue*   q  = impl_->queues[i].get();
+            CaptureQueue*  q  = impl_->queues[i].get();
             std::vector<int16_t> local;
 
             if (!comOk) {
@@ -502,7 +506,23 @@ void WasapiCapture::run(const AudioChunkCallback& cb) {
                 //   （2026-10-24 二次全面复审 N1）
                 WaitForSingleObject(dc->event, 200);
 
+                uint64_t pullAudioEpoch = 0;
+                uint64_t pullPeakEpoch = 0;
+                bool draining = false;
+                {
+                    // 与 discard 请求 drain 的临界区一致，避免读到新 audioEpoch
+                    // 却还没看到 drain 标记。
+                    std::lock_guard<std::mutex> epochLk(impl_->epochMutex);
+                    pullAudioEpoch = impl_->audioEpoch.load(std::memory_order_relaxed);
+                    pullPeakEpoch = impl_->peakEpoch.load(std::memory_order_relaxed);
+                    draining = dc->drainGate.needsDrain();
+                }
                 UINT32 got = dc->pull(local);
+                if (draining) {
+                    if (got > 0 || dc->lastError_.load() == 0)
+                        dc->drainGate.markDrained(pullAudioEpoch);
+                    if (got > 0) continue;   // 整块丢弃，清掉 WASAPI 旧缓冲
+                }
                 if (got == 0) {
                     // ★ pull 失败（不只是「没数据」）要往上抛，否则设备在
                     //   运行中失效后这个线程就静静空转，上层永远不知道 ——
@@ -529,15 +549,16 @@ void WasapiCapture::run(const AudioChunkCallback& cb) {
                 }
                 dc->pulled += got;
 
-                // 写进自己的队列；满了丢最老的（实时优先，绝不阻塞采集）
-                std::lock_guard<std::mutex> lk(q->m);
-                const size_t incoming = local.size();
-                if (q->buf.size() + incoming > q->maxSamples) {
-                    const size_t drop = q->buf.size() + incoming - q->maxSamples;
-                    if (drop >= q->buf.size()) q->buf.clear();
-                    else q->buf.erase(q->buf.begin(), q->buf.begin() + drop);
+                // 写进自己的队列；满了丢最老的（实时优先，绝不阻塞采集）。
+                // pull 前若仍是旧 audioEpoch，discard 可能发生在 pull 期间：
+                // 入队锁内再次复核，旧块整块丢弃。peakEpoch 随块保存，健康
+                // exchange 只让旧块退出峰值统计，不丢可播放音频。
+                {
+                    std::lock_guard<std::mutex> epochLk(impl_->epochMutex);
+                    if (pullAudioEpoch != impl_->audioEpoch.load(std::memory_order_relaxed))
+                        continue;
+                    q->append(pullPeakEpoch, local);
                 }
-                q->buf.insert(q->buf.end(), local.begin(), local.end());
             }
 
             dc->client->Stop();
@@ -554,19 +575,38 @@ void WasapiCapture::run(const AudioChunkCallback& cb) {
 
         // 取各队列里最大的帧数：谁有数据按谁来，没数据的补静音。
         // 千万不能取最小值（见文件头说明）。
+        // 取数据与 window token 捕获必须在同一 epoch 临界区内，避免
+        // discard/reset/exchange 插在两者之间让旧样本拿到新 token。
+        // 每次只混同一 peakEpoch 的段；旧 epoch 音频仍播放，但 token 无效。
         size_t frames = 0;
-        for (auto& q : impl_->queues) {
-            std::lock_guard<std::mutex> lk(q->m);
-            frames = (std::max)(frames, q->buf.size() / 2);
-        }
-        if (frames == 0) continue;
+        uint64_t windowToken = ~uint64_t{0};
+        {
+            std::lock_guard<std::mutex> epochLk(impl_->epochMutex);
+            uint64_t targetEpoch = 0;
+            bool haveEpoch = false;
+            for (auto& q : impl_->queues) {
+                uint64_t frontEpoch = 0;
+                if (q->frontEpoch(frontEpoch) &&
+                    (!haveEpoch || frontEpoch < targetEpoch)) {
+                    targetEpoch = frontEpoch;
+                    haveEpoch = true;
+                }
+            }
+            if (!haveEpoch) continue;
 
-        take.assign(frames * 2, 0);
-        for (auto& q : impl_->queues) {
-            std::lock_guard<std::mutex> lk(q->m);
-            const size_t have = (std::min)(frames * 2, q->buf.size());
-            for (size_t k = 0; k < have; ++k) take[k] += q->buf[k];
-            q->buf.erase(q->buf.begin(), q->buf.begin() + have);
+            for (auto& q : impl_->queues) {
+                frames = (std::max)(frames, q->framesForEpoch(targetEpoch));
+            }
+            if (frames == 0) continue;
+
+            take.assign(frames * 2, 0);
+            for (auto& q : impl_->queues) {
+                q->consumeEpoch(targetEpoch, frames * 2, take, 0);
+            }
+            if (targetEpoch == impl_->peakEpoch.load(std::memory_order_relaxed) &&
+                tokenSource) {
+                windowToken = tokenSource();
+            }
         }
 
         // 限幅
@@ -593,11 +633,37 @@ void WasapiCapture::run(const AudioChunkCallback& cb) {
         //   它想回答的问题（ring 有没有被抽干）现在由 bridge.log 里的
         //   「音频丢帧」计数覆盖，所以整块删掉。2026-10-18。）
 
-        if (cb) cb(out.data(), frames);
+        if (cb) cb(out.data(), frames, windowToken);
     }
 
     for (auto& t : workers) if (t.joinable()) t.join();
     runGate_.requestStop();
+}
+
+void WasapiCapture::discardQueuedAudio(const std::function<void()>& onDiscarded) {
+    if (!impl_) {
+        if (onDiscarded) onDiscarded();
+        return;
+    }
+    std::lock_guard<std::mutex> epochLk(impl_->epochMutex);
+    const uint64_t newAudioEpoch =
+        impl_->audioEpoch.fetch_add(1, std::memory_order_release) + 1;
+    impl_->peakEpoch.fetch_add(1, std::memory_order_release);
+    for (auto& d : impl_->devices) d->drainGate.request(newAudioEpoch);
+    for (auto& q : impl_->queues) q->clear();
+    // 与 run() 的 tokenSource 保持同一锁顺序：epochMutex -> PeakWindow::mutex。
+    if (onDiscarded) onDiscarded();
+}
+
+void WasapiCapture::advancePeakEpoch(const std::function<void()>& onAdvanced) {
+    if (!impl_) {
+        if (onAdvanced) onAdvanced();
+        return;
+    }
+    std::lock_guard<std::mutex> epochLk(impl_->epochMutex);
+    impl_->peakEpoch.fetch_add(1, std::memory_order_release);
+    // 不清音频队列：旧 epoch 块仍播放，但 run 会给它无效 window token。
+    if (onAdvanced) onAdvanced();
 }
 
 void WasapiCapture::stop() {
