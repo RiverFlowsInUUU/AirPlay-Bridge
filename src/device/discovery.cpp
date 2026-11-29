@@ -95,7 +95,8 @@ std::string toLower(std::string s) {
 }
 
 // ---- 单播 mDNS 查询：向一个 IP 问 _airplay._tcp.local ----
-bool queryOne(SOCKET s, const std::string& ip, AirPlayDevice& out, uint32_t waitMs) {
+bool queryOne(SOCKET s, const std::string& ip, AirPlayDevice& out, uint32_t waitMs,
+              bool requireDeviceId = false) {
     std::vector<uint8_t> pkt;
     put16b(pkt, 0);            // ID（单播查询用 0 也行）
     put16b(pkt, 0x0000);       // flags
@@ -120,7 +121,7 @@ bool queryOne(SOCKET s, const std::string& ip, AirPlayDevice& out, uint32_t wait
         return false;
 
     // 按 owner/instance 关联记录；无关 TXT/SRV 不能提前满足或污染身份。
-    MdnsAirPlayRecords records;
+    MdnsAirPlayRecords records(requireDeviceId);
     // GetTickCount() 是 32 位毫秒、约 49.7 天回绕 —— 回绕瞬间
     // `GetTickCount() + waitMs` 溢出成小值，循环一次都不执行，静默返回空结果。
     // 托盘程序「开机数周不重启」是常态，所以用 64 位版本。
@@ -132,7 +133,7 @@ bool queryOne(SOCKET s, const std::string& ip, AirPlayDevice& out, uint32_t wait
         FD_SET(s, &rd);
         timeval tv{0, static_cast<long>(waitMs > 200 ? 200 : waitMs) * 1000};
         if (select(0, &rd, nullptr, nullptr, &tv) <= 0) {
-            if (records.ready()) break;
+            if ((requireDeviceId ? records.verified() : records.ready())) break;
             continue;
         }
 
@@ -199,7 +200,7 @@ bool queryOne(SOCKET s, const std::string& ip, AirPlayDevice& out, uint32_t wait
             }
         }
 
-        if (records.ready()) break;   // Instance + SRV + TXT；probe 身份由调用方额外校验
+        if ((requireDeviceId ? records.verified() : records.ready())) break;   // Instance + SRV + TXT；probe 身份由调用方额外校验
     }
 
     if (records.hasInstance()) {
@@ -227,7 +228,7 @@ bool queryOne(SOCKET s, const std::string& ip, AirPlayDevice& out, uint32_t wait
     if (out.port == 0) out.port = 7000;
     out.isHomePod = out.model.rfind("AudioAccessory", 0) == 0;
     out.isAppleTV = out.model.rfind("AppleTV", 0) == 0;
-    return records.ready();
+    return (requireDeviceId ? records.verified() : records.ready());
 }
 
 // 拿本机一个非回环 IPv4 网段。
@@ -488,7 +489,7 @@ bool probeAirPlayDevice(const std::string& host, AirPlayDevice& out, uint32_t wa
     local.sin_port = htons(0);   // 单播不需要绑 5353
     if (bind(s, reinterpret_cast<sockaddr*>(&local), sizeof(local)) == 0) {
         AirPlayDevice d;
-        if (queryOne(s, host, d, waitMs) && !d.deviceId.empty()) {
+        if (queryOne(s, host, d, waitMs, true) && !d.deviceId.empty()) {
             out = std::move(d);
             ok = true;
         }

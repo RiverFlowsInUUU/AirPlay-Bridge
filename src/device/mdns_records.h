@@ -82,13 +82,21 @@ inline bool validMdnsResponseHeader(const uint8_t* buf, size_t len) {
 
 class MdnsAirPlayRecords {
 public:
+    explicit MdnsAirPlayRecords(bool preferIdentity = false)
+        : preferIdentity_(preferIdentity) {}
+
     void addPtr(const std::string& owner, const std::string& target) {
-        if (instance_.empty() && lower(owner) == "_airplay._tcp.local" &&
-            lower(target).ends_with("._airplay._tcp.local")) {
-            instance_ = target;
-            airPlay2_ = true;
-            refresh();
+        if (lower(owner) != "_airplay._tcp.local" ||
+            !lower(target).ends_with("._airplay._tcp.local")) {
+            return;
         }
+        const std::string key = lower(target);
+        for (const auto& existing : instances_)
+            if (lower(existing) == key) return;
+        if (instances_.size() >= kMaxInstances) return;
+        instances_.push_back(target);
+        airPlay2_ = true;
+        refresh();
     }
 
     void addSrv(const std::string& owner, uint16_t port) {
@@ -98,6 +106,9 @@ public:
 
     void addTxt(const std::string& owner, const std::vector<uint8_t>& txt) {
         const std::string key = lower(owner);
+        auto& used = txtBytesByOwner_[key];
+        if (used + txt.size() > kMaxTxtBytesPerOwner) return;
+        used += txt.size();
         txtOwners_.insert(key);
         auto& values = txtByOwner_[key];
         size_t i = 0;
@@ -117,6 +128,7 @@ public:
     bool hasSrv() const { return hasSrv_; }
     bool hasTxt() const { return hasTxt_; }
     bool ready() const { return hasInstance() && hasSrv_ && hasTxt_; }
+    bool verified() const { return ready() && !txtValue("deviceid").empty(); }
     bool isAirPlay2() const { return airPlay2_; }
     const std::string& instance() const { return instance_; }
     uint16_t port() const { return port_; }
@@ -133,19 +145,55 @@ private:
     }
 
     void refresh() {
-        if (instance_.empty()) return;
+        instance_.clear();
+        hasSrv_ = false;
+        hasTxt_ = false;
+        port_ = 0;
+        selectedTxt_.clear();
+        if (instances_.empty()) return;
+
+        // discovery 选首个结构完整实例；probe 优先选首个同时带 deviceId 的
+        // 完整实例。都不满足时保留首个名字用于诊断，后续记录可触发重选。
+        auto complete = [&](size_t i) {
+            const std::string key = lower(instances_[i]);
+            return srvByOwner_.find(key) != srvByOwner_.end() &&
+                   txtOwners_.find(key) != txtOwners_.end();
+        };
+        auto hasDeviceId = [&](size_t i) {
+            const auto txt = txtByOwner_.find(lower(instances_[i]));
+            if (txt == txtByOwner_.end()) return false;
+            const auto id = txt->second.find("deviceid");
+            return id != txt->second.end() && !id->second.empty();
+        };
+        size_t selected = 0;
+        bool found = false;
+        if (preferIdentity_) {
+            for (size_t i = 0; i < instances_.size(); ++i) {
+                if (complete(i) && hasDeviceId(i)) { selected = i; found = true; break; }
+            }
+        }
+        if (!found) {
+            for (size_t i = 0; i < instances_.size(); ++i) {
+                if (complete(i)) { selected = i; break; }
+            }
+        }
+        instance_ = instances_[selected];
         const std::string key = lower(instance_);
         const auto srv = srvByOwner_.find(key);
         hasSrv_ = srv != srvByOwner_.end();
         port_ = hasSrv_ ? srv->second : 0;
         hasTxt_ = txtOwners_.find(key) != txtOwners_.end();
-        selectedTxt_.clear();
         if (hasTxt_) {
             const auto txt = txtByOwner_.find(key);
             if (txt != txtByOwner_.end()) selectedTxt_ = txt->second;
         }
     }
 
+    static constexpr size_t kMaxInstances = 32;
+    static constexpr size_t kMaxTxtBytesPerOwner = 8192;
+    bool preferIdentity_ = false;
+    std::map<std::string, size_t> txtBytesByOwner_;
+    std::vector<std::string> instances_;
     std::string instance_;
     bool airPlay2_ = false;
     std::map<std::string, uint16_t> srvByOwner_;

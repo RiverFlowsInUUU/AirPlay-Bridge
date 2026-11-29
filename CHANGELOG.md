@@ -3,6 +3,20 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.70] - 2026-11-29
+
+**中文**
+
+### 修复
+
+- 同一 IP 广播多个 AirPlay 实例时，会选择首个记录完整的实例，不再因第一个实例缺字段而漏掉设备。
+
+**English**
+
+### Fixed
+
+- When one IP advertises multiple AirPlay instances, the first complete instance is selected instead of missing the device because the first instance lacks fields.
+
 ## [1.5.69] - 2026-11-29
 
 **中文**
