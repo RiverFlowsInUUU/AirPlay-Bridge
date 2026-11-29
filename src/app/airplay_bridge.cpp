@@ -1016,11 +1016,11 @@ std::vector<std::wstring> findStaleFirewallRules() {
         keep[i] = aliveOther[i] && validity[i] == FirewallRuleValidity::Valid;
     }
 
-    // 分组 A：只留一条有效规则 —— 优先"名字恰好是 kFirewallRuleName"的那条，
-    // 否则留枚举到的第一条有效规则（同一份 exe 的重复规则，留一条就够）。
+    // 分组 A：只留一条指向当前 exe 的规则 —— 优先有效精确名；若全部 Invalid
+    // 也要保留一条（优先精确名），只清重复项。Unknown 不算 stale，不能删。
     size_t keepCurrentIdx = static_cast<size_t>(-1);
     for (size_t i = 0; i < ours.size(); ++i) {
-        if (!isCurrent[i] || validity[i] != FirewallRuleValidity::Valid) continue;
+        if (!isCurrent[i] || validity[i] == FirewallRuleValidity::Unknown) continue;
         if (keepCurrentIdx == static_cast<size_t>(-1)) keepCurrentIdx = i;
         if (ours[i] == exact) { keepCurrentIdx = i; break; }
     }
@@ -1432,10 +1432,11 @@ FirewallStartupFacts inspectFirewallRulesAtStartup() {
         if (isCurrent[i]) continue;
         keep[i] = aliveOther[i] && validity[i] == FirewallRuleValidity::Valid;
     }
-    // 分组 A：只留一条，优先名字恰好是 kFirewallRuleName 的
+    // 分组 A：只留一条指向当前 exe 的规则；全部 Invalid 时也保留一条，
+    // 避免把该 exe 的同名规则清空。Unknown 不删。
     size_t keepCurrentIdx = static_cast<size_t>(-1);
     for (size_t i = 0; i < ours.size(); ++i) {
-        if (!isCurrent[i] || validity[i] != FirewallRuleValidity::Valid) continue;
+        if (!isCurrent[i] || validity[i] == FirewallRuleValidity::Unknown) continue;
         if (keepCurrentIdx == static_cast<size_t>(-1)) keepCurrentIdx = i;
         if (ours[i] == exact) { keepCurrentIdx = i; break; }
     }

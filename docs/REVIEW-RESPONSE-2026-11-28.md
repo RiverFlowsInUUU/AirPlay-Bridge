@@ -1,9 +1,17 @@
-# 外部审查整改报告（2026-11-28 起，最新 v1.5.74）
+# 外部审查整改报告（2026-11-28 起，最新 v1.5.75）
 
 ## 范围
 
 外部审查报告 19 条发现 + 6 条性能优化 + 5 条测试缺口，逐条核对后：
 11 条成立、5 条部分成立、3 条误报。本报告记录实际改动与验证结果。
+
+## v1.5.75 持续循环第十五轮：防火墙清理边界
+
+| 问题 | 整改 |
+|---|---|
+| 当前 exe 的同名规则全部 Invalid 时被全量列入 stale | 分组 A 保留一条 Invalid 规则（优先精确名），只清重复项；Unknown 仍不动 |
+
+第十五轮候选中「create 未设置 GWLP_USERDATA」经 grep 二次核查为误报：`tray.cpp:394` 已设置。其它项为策略/API 防御，本轮不改。
 
 ## v1.5.74 持续循环第十四轮：托盘 NID 状态隔离
 
@@ -201,14 +209,15 @@ PeakWindow 排队样本与模态分步清理确认为真问题，但跨线程/�
 - 第十二轮：托盘 ModalPumpState、SetTimer 失败保护、showMenu RAII 与 destroy reset 已实现；CTest 15/15，reviewer 最终确认“可提交、可发版”。
 - 第十三轮：托盘 menuPump/quitRequest/handler 移入 Impl，wndProc 按 self 路由，创建失败/销毁先清回调与 userdata；CTest 15/15，reviewer 最终确认“可提交、可发版”。
 - 第十四轮：托盘 haveNid 移入 Impl、删除旧 lastNid，TaskbarCreated 按当前状态重建，失败/销毁只影响本实例；CTest 15/15，reviewer 最终确认“可提交、可发版”。
+- 第十五轮：防火墙规则全 Invalid 时保留一条当前 exe 规则，避免同名规则被清空；CTest 15/15，reviewer 最终确认“可提交、可发版”。
 - CTest：可写 `%TEMP%` 下 15/15 通过；`oneshot_args` 10/10 通过。默认短路径 `%TEMP%` 会让 `config_store` 的 `MoveFileExW` 返回 err=5，属本机环境问题，测试文件与实现均未改动。
 - 上游协议测试：`raop_core_tests`、`raop_loop_tests` 两套全部通过。
 - `check_docs.py`：仓库外 CWD 运行 27/27 全绿；三份 workflow YAML 解析通过。
 - 补丁 marker：5 行全部能在 `patches/upstream-airplay2-sender-cpp.patch` 中匹配；子模块补丁干净应用、覆盖 4 个文件。
 - ASan 配置：`AIRPLAY_BRIDGE_ASAN=ON` 时 `CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL`。
-- 产物版本：FileVersion/ProductVersion 均为 1.5.74。
+- 产物版本：FileVersion/ProductVersion 均为 1.5.75。
 - 运行冒烟：`--audio-devices` 与 `--list` 正常；扫描到 HomePod，当前默认输出为 Realtek，配置中无未恢复的接管标记。120 秒长连未完成：Harness 的进程包装未稳定返回，未把它记作通过。
 
 ## 交付边界
 
-- 本报告随 v1.5.74 代码提交；tag 推送后由 `release.yml` 构建安装包并发布。
+- 本报告随 v1.5.75 代码提交；tag 推送后由 `release.yml` 构建安装包并发布。

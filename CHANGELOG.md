@@ -3,6 +3,20 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.75] - 2026-11-29
+
+**中文**
+
+### 修复
+
+- 防火墙规则全部处于无效状态时，仍保留一条指向当前程序的规则，不再把同名规则清空。
+
+**English**
+
+### Fixed
+
+- When all firewall rules for the current executable are invalid, one rule is still retained instead of clearing all same-named rules.
+
 ## [1.5.74] - 2026-11-29
 
 **中文**
