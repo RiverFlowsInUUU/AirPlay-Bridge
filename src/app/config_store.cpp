@@ -44,6 +44,26 @@ std::string escapeJson(const std::string& s) {
     return o;
 }
 
+std::vector<std::string> parseStringArray(const std::string& json,
+                                          const std::string& key) {
+    std::vector<std::string> out;
+    const size_t arr = json.find("\"" + key + "\"");
+    if (arr == std::string::npos) return out;
+    const size_t lb = json.find('[', arr);
+    const size_t rb = (lb == std::string::npos) ? std::string::npos
+                                                : json.find(']', lb);
+    if (lb == std::string::npos || rb == std::string::npos) return out;
+    const std::string body = json.substr(lb + 1, rb - lb - 1);
+    size_t p = 0;
+    while ((p = body.find('"', p)) != std::string::npos) {
+        const size_t e = body.find('"', p + 1);
+        if (e == std::string::npos) break;
+        out.push_back(body.substr(p + 1, e - p - 1));
+        p = e + 1;
+    }
+    return out;
+}
+
 } // namespace
 
 std::string jsonGetString(const std::string& json, const std::string& key) {
@@ -367,6 +387,21 @@ bool loadConfig(const std::string& path, BridgeConfig& out) {
     if (out.qualityLevel > 100) out.qualityLevel = 100;
     out.deviceId       = jsonGetString(j, "deviceId");
     out.preCaptureDevice = jsonGetString(j, "preCaptureDevice");
+    out.preCaptureConsoleId = jsonGetString(j, "preCaptureConsoleId");
+    out.preCaptureMultimediaId = jsonGetString(j, "preCaptureMultimediaId");
+    out.preCaptureCommunicationsId = jsonGetString(j, "preCaptureCommunicationsId");
+    out.preCaptureDeviceMask = static_cast<int>(jsonGetInt(j, "preCaptureDeviceMask", 0));
+    if (out.preCaptureDeviceMask < 0 || out.preCaptureDeviceMask > 7)
+        out.preCaptureDeviceMask = 0;
+    // 新快照必须包含 Console bit；只有可选角色的 mask 视为非法，降级旧名字恢复。
+    if (out.preCaptureDeviceMask != 0 && (out.preCaptureDeviceMask & 1) == 0)
+        out.preCaptureDeviceMask = 0;
+    // 置位角色必须有 ID；Console 是恢复前提，缺它时整个新快照降级为旧名字恢复。
+    if (((out.preCaptureDeviceMask & 1) && out.preCaptureConsoleId.empty()) ||
+        ((out.preCaptureDeviceMask & 2) && out.preCaptureMultimediaId.empty()) ||
+        ((out.preCaptureDeviceMask & 4) && out.preCaptureCommunicationsId.empty())) {
+        out.preCaptureDeviceMask = 0;
+    }
     out.autoReconnect  = jsonGetBool(j, "autoReconnect", out.autoReconnect);
     out.hideAppleTV    = jsonGetBool(j, "hideAppleTV", out.hideAppleTV);
     out.standbyEnabled = jsonGetBool(j, "standbyEnabled", out.standbyEnabled);
@@ -405,27 +440,8 @@ bool loadConfig(const std::string& path, BridgeConfig& out) {
     if (out.standbyTenths < 0)    out.standbyTenths = 0;
     if (out.standbyTenths > 3000) out.standbyTenths = 3000;
 
-    // ignoredDeviceIds: 简单的字符串数组解析
-    size_t arr = j.find("\"ignoredDeviceIds\"");
-    if (arr != std::string::npos) {
-        size_t lb = j.find('[', arr);
-        size_t rb = (lb == std::string::npos) ? std::string::npos : j.find(']', lb);
-        if (lb != std::string::npos && rb != std::string::npos) {
-            // ★ 先清空。其它字段都是赋值语义（覆盖），只有这里是 push_back ——
-            //   不清空的话，对同一个对象 load 两次就会把设备列表累积成两倍
-            //   （P2-5，外部审查发现）。目前所有调用点都传新对象所以没触发，
-            //   但「同名函数里只有这一个字段不是覆盖语义」本身就是个雷。
-            out.ignoredDeviceIds.clear();
-            std::string body = j.substr(lb + 1, rb - lb - 1);
-            size_t p = 0;
-            while ((p = body.find('"', p)) != std::string::npos) {
-                size_t e = body.find('"', p + 1);
-                if (e == std::string::npos) break;
-                out.ignoredDeviceIds.push_back(body.substr(p + 1, e - p - 1));
-                p = e + 1;
-            }
-        }
-    }
+    // 数组字段统一按覆盖语义解析，避免同一对象 load 两次累积。
+    out.ignoredDeviceIds = parseStringArray(j, "ignoredDeviceIds");
     return true;
 }
 
@@ -458,6 +474,10 @@ const std::string tmpPath = path + ".tmp";
     f << "  \"latencyMs\": "        << cfg.latencyMs                    << ",\n";
     f << "  \"qualityLevel\": "     << cfg.qualityLevel                 << ",\n";
     f << "  \"preCaptureDevice\": \"" << escapeJson(cfg.preCaptureDevice) << "\",\n";
+    f << "  \"preCaptureConsoleId\": \"" << escapeJson(cfg.preCaptureConsoleId) << "\",\n";
+    f << "  \"preCaptureMultimediaId\": \"" << escapeJson(cfg.preCaptureMultimediaId) << "\",\n";
+    f << "  \"preCaptureCommunicationsId\": \"" << escapeJson(cfg.preCaptureCommunicationsId) << "\",\n";
+    f << "  \"preCaptureDeviceMask\": " << cfg.preCaptureDeviceMask << ",\n";
     f << "  \"autoReconnect\": "    << (cfg.autoReconnect ? "true" : "false") << ",\n";
     f << "  \"hideAppleTV\": "      << (cfg.hideAppleTV ? "true" : "false")   << ",\n";
     // 两个待机开关同样用 QC 拼引号、char(10) 换行（见上面的说明）。

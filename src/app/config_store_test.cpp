@@ -114,6 +114,10 @@ int main() {
         a.latencyMs       = 200;
         a.qualityLevel    = 100;
         a.preCaptureDevice = "扬声器 (Realtek Audio)";
+        a.preCaptureConsoleId = "{0.0.0.00000000}.{console-\"guid\\x}";
+        a.preCaptureMultimediaId = "{0.0.0.00000000}.{multimedia-guid}";
+        a.preCaptureCommunicationsId = "{0.0.0.00000000}.{communications-guid}";
+        a.preCaptureDeviceMask = 7;
         a.autoReconnect   = false;
         a.hideAppleTV     = false;
         a.standbyEnabled  = false;
@@ -138,6 +142,13 @@ int main() {
         checkInt(b.latencyMs, a.latencyMs, "latencyMs");
         checkInt(b.qualityLevel, a.qualityLevel, "qualityLevel");
         checkStr(b.preCaptureDevice, a.preCaptureDevice, "preCaptureDevice");
+        checkStr(b.preCaptureConsoleId, a.preCaptureConsoleId, "preCaptureConsoleId");
+        checkStr(b.preCaptureMultimediaId, a.preCaptureMultimediaId,
+                 "preCaptureMultimediaId");
+        checkStr(b.preCaptureCommunicationsId, a.preCaptureCommunicationsId,
+                 "preCaptureCommunicationsId");
+        checkInt(b.preCaptureDeviceMask, a.preCaptureDeviceMask,
+                 "preCaptureDeviceMask");
         check(b.autoReconnect == a.autoReconnect, "autoReconnect");
         check(b.hideAppleTV == a.hideAppleTV, "hideAppleTV");
         check(b.standbyEnabled == a.standbyEnabled, "standbyEnabled");
@@ -682,6 +693,60 @@ int main() {
 
         removeFile(base);
         removeFile(base + ".tmp");
+    }
+
+    // ---- 16. 三角色接管快照：旧配置、mask 校验与统一清理 ----
+    {
+        std::printf("\n16. 三角色接管快照\n");
+        removeFile(kFile);
+        writeRaw(kFile, "{\"preCaptureDevice\": \" Speakers \"}");
+        BridgeConfig oldCfg;
+        check(loadConfig(kFile, oldCfg), "旧配置只有名字仍应加载");
+        checkStr(oldCfg.preCaptureDevice, " Speakers ", "旧名字保留");
+        checkInt(oldCfg.preCaptureDeviceMask, 0, "旧配置 mask=0");
+        check(oldCfg.preCaptureConsoleId.empty() &&
+              oldCfg.preCaptureMultimediaId.empty() &&
+              oldCfg.preCaptureCommunicationsId.empty(),
+              "旧配置三个新 ID 为空");
+
+        writeRaw(kFile,
+                 "{\"preCaptureDevice\":\"Speakers\","
+                 "\"preCaptureConsoleId\":\"console\","
+                 "\"preCaptureMultimediaId\":\"\","
+                 "\"preCaptureCommunicationsId\":\"comm\","
+                 "\"preCaptureDeviceMask\":7}");
+        BridgeConfig partial;
+        check(loadConfig(kFile, partial), "部分角色缺 ID 的配置仍加载");
+        checkInt(partial.preCaptureDeviceMask, 0,
+                 "置位角色缺 ID 时新快照降级为旧名字恢复");
+
+        writeRaw(kFile, "{\"preCaptureDeviceMask\":9}");
+        BridgeConfig invalid;
+        check(loadConfig(kFile, invalid), "非法 mask 配置仍加载");
+        checkInt(invalid.preCaptureDeviceMask, 0, "非法 mask 归零");
+
+        writeRaw(kFile,
+                 "{\"preCaptureMultimediaId\":\"media\","
+                 "\"preCaptureDeviceMask\":2}");
+        BridgeConfig noConsole;
+        check(loadConfig(kFile, noConsole), "缺 Console bit 的 mask 仍加载");
+        checkInt(noConsole.preCaptureDeviceMask, 0,
+                 "缺 Console bit 的新快照降级为旧名字恢复");
+
+        BridgeConfig full;
+        full.preCaptureDevice = "Speakers";
+        full.preCaptureConsoleId = "console";
+        full.preCaptureMultimediaId = "media";
+        full.preCaptureCommunicationsId = "comm";
+        full.preCaptureDeviceMask = 7;
+        clearPreCaptureRecovery(full);
+        check(full.preCaptureDevice.empty() &&
+              full.preCaptureConsoleId.empty() &&
+              full.preCaptureMultimediaId.empty() &&
+              full.preCaptureCommunicationsId.empty() &&
+              full.preCaptureDeviceMask == 0,
+              "统一清理同时清名字/ID/mask");
+        removeFile(kFile);
     }
 
     if (g_fail) {

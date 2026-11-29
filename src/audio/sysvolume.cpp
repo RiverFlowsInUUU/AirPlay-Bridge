@@ -195,18 +195,105 @@ std::string defaultRenderEndpointId() {
     return out;
 }
 
-// 切换前快照三个角色的默认端点，失败时才能把半完成的事务恢复干净。
-std::wstring defaultRenderEndpointIdForRole(ERole role) {
+// 切换前快照三个角色的默认端点。known 区分“明确没有端点”和“查询失败”。
+std::wstring defaultRenderEndpointIdForRole(ERole role, bool* known) {
+    if (known) *known = false;
     ComPtr<IMMDeviceEnumerator> en;
     if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
                                 IID_PPV_ARGS(&en)))) return {};
     ComPtr<IMMDevice> dev;
-    if (FAILED(en->GetDefaultAudioEndpoint(eRender, role, &dev))) return {};
+    const HRESULT hr = en->GetDefaultAudioEndpoint(eRender, role, &dev);
+    if (FAILED(hr)) {
+        if (known && (hr == E_NOTFOUND || hr == HRESULT_FROM_WIN32(ERROR_NOT_FOUND)))
+            *known = true;   // 明确不存在：可选角色可安全跳过
+        return {};
+    }
     LPWSTR id = nullptr;
     if (FAILED(dev->GetId(&id)) || !id) return {};
     std::wstring out(id);
     CoTaskMemFree(id);
+    if (known) *known = true;
     return out;
+}
+
+RenderRoleSnapshot captureDefaultRenderRoleSnapshot() {
+    RenderRoleSnapshot out;
+    bool known[3] = {false, false, false};
+    const std::wstring ids[3] = {
+        defaultRenderEndpointIdForRole(eConsole, &known[0]),
+        defaultRenderEndpointIdForRole(eMultimedia, &known[1]),
+        defaultRenderEndpointIdForRole(eCommunications, &known[2])
+    };
+    out.complete = known[0] && known[1] && known[2];
+    if (!out.complete) return out;
+    if (!ids[0].empty()) {
+        out.consoleId = wideToUtf8(ids[0].c_str());
+        out.mask |= 1;
+    }
+    if (!ids[1].empty()) {
+        out.multimediaId = wideToUtf8(ids[1].c_str());
+        out.mask |= 2;
+    }
+    if (!ids[2].empty()) {
+        out.communicationsId = wideToUtf8(ids[2].c_str());
+        out.mask |= 4;
+    }
+    out.complete = (out.mask & 1) != 0;   // eConsole 快照是接管前提
+    return out;
+}
+
+namespace {
+
+bool validRoleSnapshot(const RenderRoleSnapshot& snapshot) {
+    if (snapshot.mask == 0 || snapshot.mask > 7) return false;
+    if ((snapshot.mask & 1) && snapshot.consoleId.empty()) return false;
+    if ((snapshot.mask & 2) && snapshot.multimediaId.empty()) return false;
+    if ((snapshot.mask & 4) && snapshot.communicationsId.empty()) return false;
+    return true;
+}
+
+const std::string& roleId(const RenderRoleSnapshot& snapshot, int role) {
+    static const std::string empty;
+    switch (role) {
+        case 0: return snapshot.consoleId;
+        case 1: return snapshot.multimediaId;
+        case 2: return snapshot.communicationsId;
+        default: return empty;
+    }
+}
+
+} // namespace
+
+bool defaultRenderRolesMatch(const RenderRoleSnapshot& snapshot) {
+    if (!validRoleSnapshot(snapshot)) return false;
+    for (int role = 0; role < 3; ++role) {
+        if ((snapshot.mask & (1u << role)) == 0) continue;
+        const std::wstring id = utf8ToWide(roleId(snapshot, role));
+        if (id.empty() || !isRoleDefault(id, static_cast<ERole>(role))) return false;
+    }
+    return true;
+}
+
+bool restoreDefaultRenderRoles(const RenderRoleSnapshot& snapshot) {
+    if (!validRoleSnapshot(snapshot)) return false;
+    bool all = true;
+    for (int role = 0; role < 3; ++role) {
+        if ((snapshot.mask & (1u << role)) == 0) continue;
+        const ERole r = static_cast<ERole>(role);
+        const std::wstring id = utf8ToWide(roleId(snapshot, role));
+        if (id.empty()) { all = false; continue; }
+        if (isRoleDefault(id, r)) continue;
+        bool restored = false;
+        for (int attempt = 0; attempt < 5; ++attempt) {
+            if (callSetDefaultEndpoint(id.c_str(), r) && isRoleDefault(id, r)) {
+                restored = true;
+                break;
+            }
+            Sleep(50);
+        }
+        if (!restored) all = false;
+    }
+    return all;
 }
 
 // ★ 按**端点 id**静音/取消静音 —— 静音时记下 id、恢复时按 id 找回。
@@ -246,13 +333,19 @@ bool setSystemMutedOn(bool muted, const std::string& endpointIdUtf8) {
 
 // ---- 默认设备切换 ----
 
-std::string getDefaultRenderDeviceName() {
+std::string defaultRenderDeviceNameForRole(ERole role, bool* known) {
+    if (known) *known = false;
     ComPtr<IMMDeviceEnumerator> en;
     if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
                                 IID_PPV_ARGS(&en)))) return {};
 
     ComPtr<IMMDevice> dev;
-    if (FAILED(en->GetDefaultAudioEndpoint(eRender, eConsole, &dev))) return {};
+    const HRESULT hr = en->GetDefaultAudioEndpoint(eRender, role, &dev);
+    if (FAILED(hr)) {
+        if (known && (hr == E_NOTFOUND || hr == HRESULT_FROM_WIN32(ERROR_NOT_FOUND)))
+            *known = true;
+        return {};
+    }
 
     ComPtr<IPropertyStore> ps;
     if (FAILED(dev->OpenPropertyStore(STGM_READ, &ps))) return {};
@@ -263,7 +356,29 @@ std::string getDefaultRenderDeviceName() {
     if (SUCCEEDED(ps->GetValue(PKEY_Device_FriendlyName, &pv)) && pv.vt == VT_LPWSTR)
         out = wideToUtf8(pv.pwszVal);
     PropVariantClear(&pv);
+    if (known) *known = true;
     return out;
+}
+
+std::string getDefaultRenderDeviceName() {
+    return defaultRenderDeviceNameForRole(eConsole, nullptr);
+}
+
+std::vector<std::string> defaultRenderDeviceNamesByRole() {
+    return {
+        defaultRenderDeviceNameForRole(eConsole, nullptr),
+        defaultRenderDeviceNameForRole(eMultimedia, nullptr),
+        defaultRenderDeviceNameForRole(eCommunications, nullptr)
+    };
+}
+
+bool getDefaultRenderDeviceNameForRole(int role, std::string& name, bool* known) {
+    if (role < 0 || role > 2) {
+        if (known) *known = false;
+        return false;
+    }
+    name = defaultRenderDeviceNameForRole(static_cast<ERole>(role), known);
+    return true;
 }
 
 std::vector<std::pair<std::string, std::string>> listRenderDevicesWithId() {
@@ -328,28 +443,22 @@ std::vector<std::string> listRenderDevices() {
     return out;
 }
 
-bool setDefaultRenderDevice(const std::string& nameSubstring,
-                            bool* rollbackFailed) {
-    if (rollbackFailed) *rollbackFailed = false;
-    if (nameSubstring.empty()) return false;
-
+std::wstring resolveDefaultRenderDeviceIdWide(const std::string& nameSubstring) {
+    if (nameSubstring.empty()) return {};
     ComPtr<IMMDeviceEnumerator> en;
     if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
-                                IID_PPV_ARGS(&en)))) return false;
-
+                                IID_PPV_ARGS(&en)))) return {};
     ComPtr<IMMDeviceCollection> coll;
-    if (FAILED(en->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &coll))) return false;
-
+    if (FAILED(en->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &coll))) return {};
     UINT32 n = 0;
     coll->GetCount(&n);
 
     std::wstring targetId;
-    std::wstring fallbackId;   // 唯一的子串匹配项（保留旧行为作回退）
+    std::wstring fallbackId;
     size_t partialMatches = 0;
     for (UINT32 i = 0; i < n; ++i) {
         ComPtr<IMMDevice> d;
         if (FAILED(coll->Item(i, &d))) continue;
-
         ComPtr<IPropertyStore> ps;
         if (FAILED(d->OpenPropertyStore(STGM_READ, &ps))) continue;
         PROPVARIANT pv;
@@ -358,31 +467,41 @@ bool setDefaultRenderDevice(const std::string& nameSubstring,
         if (SUCCEEDED(ps->GetValue(PKEY_Device_FriendlyName, &pv)) && pv.vt == VT_LPWSTR)
             nm = wideToUtf8(pv.pwszVal);
         PropVariantClear(&pv);
-
         if (nm.empty()) continue;
         const bool exact = (nm == nameSubstring);
         const bool partial = nm.find(nameSubstring) != std::string::npos;
         if (!exact && !partial) continue;
-
         LPWSTR id = nullptr;
         if (SUCCEEDED(d->GetId(&id)) && id) {
             if (exact) {
                 targetId = id;
                 CoTaskMemFree(id);
-                break;                 // ★ 精确匹配优先，不受枚举顺序影响
+                break;
             }
             if (fallbackId.empty()) fallbackId = id;
             ++partialMatches;
             CoTaskMemFree(id);
         }
     }
-
     if (targetId.empty()) {
-        // 没有精确匹配时，只在子串候选唯一才回退。多个相似名字（例如
-        // CABLE Input / CABLE Input (Legacy)）继续选第一个会把用户切错设备。
-        if (partialMatches != 1) return false;
+        if (partialMatches != 1) return {};
         targetId = fallbackId;
     }
+    return targetId;
+}
+
+bool resolveDefaultRenderDeviceId(const std::string& name, std::string& idUtf8) {
+    const std::wstring id = resolveDefaultRenderDeviceIdWide(name);
+    if (id.empty()) return false;
+    idUtf8 = wideToUtf8(id.c_str());
+    return !idUtf8.empty();
+}
+
+bool setDefaultRenderDevice(const std::string& nameSubstring,
+                            bool* rollbackFailed) {
+    if (rollbackFailed) *rollbackFailed = false;
+    if (nameSubstring.empty()) return false;
+    const std::wstring targetId = resolveDefaultRenderDeviceIdWide(nameSubstring);
     if (targetId.empty()) return false;
 
     // 按 nameSubstring 找到目标设备后，用 IPolicyConfig 系列接口把它设成默认。
@@ -392,7 +511,9 @@ bool setDefaultRenderDevice(const std::string& nameSubstring,
     std::array<std::wstring, 3> original{};
     std::array<bool, 3> canSet{};
     for (int role = 0; role <= 2; ++role) {
-        original[role] = defaultRenderEndpointIdForRole(static_cast<ERole>(role));
+        bool known = false;
+        original[role] = defaultRenderEndpointIdForRole(static_cast<ERole>(role), &known);
+        if (!known) return false;   // 查询失败不等于角色不存在，不能执行半事务
         canSet[role] = !original[role].empty();
     }
     if (!canSet[0]) return false;   // eConsole 无快照就不动手，避免半事务

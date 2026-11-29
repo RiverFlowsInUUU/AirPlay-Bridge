@@ -58,8 +58,27 @@ bool setSystemMutedOn(bool muted, const std::string& endpointIdUtf8);
 
 // ---- 默认播放设备切换 ----
 
+// 三角色默认端点快照。mask: bit0=eConsole, bit1=eMultimedia, bit2=eCommunications。
+// complete=false 表示查询过程中出现 COM/RPC 等未知故障，不能据此执行接管。
+struct RenderRoleSnapshot {
+    std::string consoleId;
+    std::string multimediaId;
+    std::string communicationsId;
+    unsigned    mask = 0;
+    bool        complete = false;
+};
+
+RenderRoleSnapshot captureDefaultRenderRoleSnapshot();
+bool defaultRenderRolesMatch(const RenderRoleSnapshot& snapshot);
+bool restoreDefaultRenderRoles(const RenderRoleSnapshot& snapshot);
+
 // 取当前默认播放设备的可读名字
 std::string getDefaultRenderDeviceName();
+std::vector<std::string> defaultRenderDeviceNamesByRole();
+// 旧配置逐角色判断用；known 区分明确不存在与 COM/属性查询失败。
+bool getDefaultRenderDeviceNameForRole(int role, std::string& name, bool* known);
+// 旧配置名字恢复用：精确名优先，子串候选唯一才返回 ID；歧义返回 false。
+bool resolveDefaultRenderDeviceId(const std::string& name, std::string& idUtf8);
 
 // 按设备名切换默认播放设备（三个角色一起切）。优先精确名；没有精确名时，
 // 只在子串候选唯一才回退，避免 CABLE Input / CABLE Input (Legacy) 切错。

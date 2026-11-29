@@ -177,6 +177,8 @@ void setCaptureDeviceId(const std::string& v) {
 // 用户指定的采集端点在这个模式下没有意义，采它会「HomePod 没声音、
 // 电脑那边还在出声」（隔离也失效）。所以 start() 里要按这个标志跳过。
 std::atomic<bool> g_takeoverActive{false};
+// 启动恢复尚未完成时禁止建立新接管快照，避免覆盖旧恢复标记。
+std::atomic<bool> g_preCaptureRecoveryPending{false};
 
 std::vector<std::pair<std::string, std::string>> g_captureDevices;
 
@@ -2400,6 +2402,27 @@ bool looksLikeVirtualSink(const std::string& name) {
     return false;
 }
 
+// 旧配置只有 eConsole 名字时，保守恢复：只处理当前仍为虚拟设备的角色，
+// 原本不同的物理角色不动；名字歧义或查询失败都保留标记。
+bool restoreLegacyDefaultRenderRoles(const std::string& originalName) {
+    std::string targetId;
+    if (!resolveDefaultRenderDeviceId(originalName, targetId)) return false;
+    RenderRoleSnapshot subset;
+    for (int role = 0; role < 3; ++role) {
+        bool known = false;
+        std::string roleName;
+        if (!getDefaultRenderDeviceNameForRole(role, roleName, &known) || !known)
+            return false;   // 查询失败不能当成角色不存在
+        if (roleName.empty()) continue;   // 明确没有该角色，安全跳过
+        if (!looksLikeVirtualSink(roleName)) continue;
+        if (role == 0) subset.consoleId = targetId;
+        else if (role == 1) subset.multimediaId = targetId;
+        else subset.communicationsId = targetId;
+        subset.mask |= 1u << role;
+    }
+    return subset.mask == 0 || restoreDefaultRenderRoles(subset);
+}
+
 // 菜单里显示的设备项：名字 + 局域网 IP。
 //
 // 带上 IP 是为了能区分同名设备 —— 家里有两台同型号 HomePod 时，
@@ -2488,6 +2511,8 @@ struct Session {
     // 声音只从 HomePod 出。断开时切回原来的设备。
     // 空字符串表示还没保存过。
     std::string savedRenderDevice;
+    // 三角色原端点快照；回滚/启动恢复逐角色复核，不能只看 eConsole。
+    RenderRoleSnapshot savedRenderRoles;
     // 用于把"原设备"落盘（崩溃保护）。由外部在启动时注入。
     std::string cfgPath;
     std::atomic<bool> wantReconnect{false};
@@ -3060,6 +3085,7 @@ struct Session {
     void maybeTakeOverRenderDevice() {
         if (!savedRenderDevice.empty()) return;          // 已经接管过
         if (g_takeoverActive.load()) return;
+        if (g_preCaptureRecoveryPending.load()) return;   // 旧恢复未完成，不能覆盖快照
         const std::string cur = getDefaultRenderDeviceName();
         if (cur.empty()) return;
         // 当前默认设备本来就是虚拟输出 → 直接采它就行，不需要接管。
@@ -3067,14 +3093,32 @@ struct Session {
         //   时，原来会被当成物理设备再去切 CABLE，切不到就白折腾一趟。
         if (looksLikeVirtualSink(cur)) return;
 
-        // 先落盘“待恢复”意图，再执行切换。若进程在切换成功后、内存标记
-        // 建立前被强杀，下次启动仍能凭这份配置把默认设备切回来。
+        // 先取三角色快照，再落盘“待恢复”意图，最后才执行切换。
+        // 快照查询失败不能当成“角色不存在”；eConsole 必须成功。
+        const RenderRoleSnapshot originalRoles = captureDefaultRenderRoleSnapshot();
+        if (!originalRoles.complete || (originalRoles.mask & 1) == 0) {
+            logLine("无法获取三角色默认端点快照，本次不执行虚拟声卡接管");
+            takeoverUnavailable = true;
+            return;
+        }
         auto persistPreCapture = [&](const std::string& value) -> bool {
             if (!cfg || cfgPath.empty()) return false;
             BridgeConfig tmp;
             if (!loadConfig(cfgPath, tmp)) return false;
-            tmp.preCaptureDevice = value;
-            return saveConfig(cfgPath, tmp);
+            if (value.empty()) {
+                clearPreCaptureRecovery(tmp);
+            } else {
+                tmp.preCaptureDevice = value;
+                tmp.preCaptureConsoleId = originalRoles.consoleId;
+                tmp.preCaptureMultimediaId = originalRoles.multimediaId;
+                tmp.preCaptureCommunicationsId = originalRoles.communicationsId;
+                tmp.preCaptureDeviceMask = static_cast<int>(originalRoles.mask);
+            }
+            if (!saveConfig(cfgPath, tmp)) return false;
+            // 后续任何 saveConfig(cfgPath, cfg) 都必须带着活动快照，
+            // 否则改音量/重连/选设备会把磁盘里的恢复标记清掉。
+            *cfg = tmp;
+            return true;
         };
         if (!persistPreCapture(cur)) {
             // 无法落盘恢复意图时保持本机输出，不执行切换；否则强杀窗口仍在。
@@ -3082,6 +3126,7 @@ struct Session {
             takeoverUnavailable = true;
             return;
         }
+        savedRenderRoles = originalRoles;
 
         // 依次尝试已知的虚拟声卡（第一个能切过去的就用它）。
         // ★ 原来只写死 "CABLE Input"：装了 Voicemeeter、或把 VB-CABLE 改名、
@@ -3102,7 +3147,16 @@ struct Session {
             }
         }
         if (target.empty()) {
-            // 所有候选都干净失败，撤销切换前的待恢复意图。
+            if (!defaultRenderRolesMatch(originalRoles)) {
+                // 内部事务报告失败，但逐角色复核仍有残留：保留完整快照。
+                savedRenderDevice = cur;
+                g_takeoverActive.store(true);
+                logLine("默认设备切换失败且逐角色复核仍有残留，保留恢复标记");
+                takeoverUnavailable = true;
+                return;
+            }
+            // 所有候选都干净失败，撤销切换前的待恢复意图和内存快照。
+            savedRenderRoles = {};
             persistPreCapture("");
             logLine("未找到虚拟声卡：无法隔离系统声音，它仍会送往电脑的输出设备");
             // 交给主循环弹一次气泡（Session 里拿不到 tray）。
@@ -3125,37 +3179,48 @@ struct Session {
     // 这里比 stop() 里那段更保守：只有恢复**成功**才清标记 ——
     // 与 DECISIONS 的「恢复失败要保留重试依据」一致（P2-3 同类）。
     void rollbackTakeover() {
-        if (savedRenderDevice.empty()) {
-            // 没有可恢复的设备 —— 可能是从没接管过，也可能接管时默认设备
-            // 已经在 CABLE 上（那种情况没记 savedRenderDevice）。
-            // 用 preCaptureDevice 兜底：它是落盘的那一份，强杀后仍然在。
+        RenderRoleSnapshot roles = savedRenderRoles;
+        std::string originalName = savedRenderDevice;
+        const bool haveMemorySnapshot = (roles.mask & 1) && !roles.consoleId.empty();
+
+        if (!haveMemorySnapshot) {
+            // 内存没有完整快照：从落盘配置构造，兼容强杀恢复。
             if (!cfg || cfgPath.empty()) return;
             BridgeConfig tmp;
-            loadConfig(cfgPath, tmp);
-            if (tmp.preCaptureDevice.empty()) return;
-            logLine("回滚：内存里没有原设备，用落盘记录兜底 -> " + tmp.preCaptureDevice);
-            if (setDefaultRenderDevice(tmp.preCaptureDevice)) {
-                logLine("回滚成功（兜底路径）: " + tmp.preCaptureDevice);
-                tmp.preCaptureDevice.clear();
-                saveConfig(cfgPath, tmp);
-            } else {
-                logLine("回滚失败（兜底路径），保留标记");
-            }
+            if (!loadConfig(cfgPath, tmp)) return;
+            originalName = tmp.preCaptureDevice;
+            roles.consoleId = tmp.preCaptureConsoleId;
+            roles.multimediaId = tmp.preCaptureMultimediaId;
+            roles.communicationsId = tmp.preCaptureCommunicationsId;
+            roles.mask = static_cast<unsigned>(tmp.preCaptureDeviceMask);
+        }
+
+        const bool haveSnapshot = (roles.mask & 1) && !roles.consoleId.empty();
+        bool restored = false;
+        if (haveSnapshot) {
+            restored = restoreDefaultRenderRoles(roles);
+        } else if (!originalName.empty()) {
+            // 旧配置只有名字：只恢复当前仍为虚拟设备的角色，物理角色不动。
+            restored = restoreLegacyDefaultRenderRoles(originalName);
+        }
+
+        if (!restored) {
+            logLine("回滚接管失败：有角色未恢复，保留完整标记供下次启动重试");
             return;
         }
-        if (setDefaultRenderDevice(savedRenderDevice)) {
-            savedRenderDevice.clear();
-            g_takeoverActive.store(false);
-            if (!cfgPath.empty()) {
-                BridgeConfig tmp;
-                loadConfig(cfgPath, tmp);
-                tmp.preCaptureDevice.clear();
-                saveConfig(cfgPath, tmp);
+
+        savedRenderRoles = {};
+        savedRenderDevice.clear();
+        g_takeoverActive.store(false);
+        g_preCaptureRecoveryPending.store(false);
+        if (cfg && !cfgPath.empty()) {
+            BridgeConfig tmp;
+            if (loadConfig(cfgPath, tmp)) {
+                clearPreCaptureRecovery(tmp);
+                if (saveConfig(cfgPath, tmp)) *cfg = tmp;
             }
-        } else {
-            // 恢复失败：保留 savedRenderDevice 和落盘标记，下次启动还能重试。
-            logLine("回滚接管失败：默认设备没能切回原设备，保留恢复标记供下次重试");
         }
+        logLine("接管回滚成功，三角色恢复标记已清除");
     }
 
     void stop() {
@@ -3692,26 +3757,32 @@ int main(int argc, char** argv) {
     // 如果配置里记着"接管前的设备"，说明上次没走正常退出流程。
     // 而当前默认设备还是虚拟声卡的话，就把它切回去 —— 否则用户
     // 会以为电脑坏了（完全没声音，且不知道发生了什么）。
-    if (!cfg.preCaptureDevice.empty()) {
-        const std::string nowDev = getDefaultRenderDeviceName();
-        if (!looksLikeVirtualSink(nowDev)) {
-            // 当前不是虚拟声卡 —— 说明问题已经不存在了（用户自己切回去了，
-            // 或者上次其实正常退出只是标记没来得及清）。这条记录已经过期。
-            cfg.preCaptureDevice.clear();
-            saveConfig(cfgPath, cfg);
+    const bool havePreCaptureName = !cfg.preCaptureDevice.empty();
+    const bool havePreCaptureSnapshot =
+        (cfg.preCaptureDeviceMask & 1) && !cfg.preCaptureConsoleId.empty();
+    if (hasPreCaptureRecovery(cfg)) {
+        bool restored = false;
+        if (havePreCaptureSnapshot) {
+            RenderRoleSnapshot roles;
+            roles.consoleId = cfg.preCaptureConsoleId;
+            roles.multimediaId = cfg.preCaptureMultimediaId;
+            roles.communicationsId = cfg.preCaptureCommunicationsId;
+            roles.mask = static_cast<unsigned>(cfg.preCaptureDeviceMask);
+            logLine("检测到上次异常退出，按三角色快照逐项恢复默认音频设备");
+            restored = restoreDefaultRenderRoles(roles);
         } else {
-            // 设备还卡在虚拟声卡上，需要恢复。
-            // 注意：只有恢复成功才清标记 —— 恢复失败（比如原来的声卡被拔了）
-            // 时必须保留，否则下次启动就不会再试，用户永久没声音。
-            logLine("检测到上次异常退出，尝试恢复默认音频设备: " + cfg.preCaptureDevice);
-            if (setDefaultRenderDevice(cfg.preCaptureDevice)) {
-                logLine("已恢复到: " + cfg.preCaptureDevice);
-                cfg.preCaptureDevice.clear();
-            } else {
-                logLine("恢复失败（设备可能已移除），保留记录以便下次重试");
-            }
-            saveConfig(cfgPath, cfg);
+            logLine("检测到上次异常退出，按旧设备名保守恢复虚拟角色");
+            restored = restoreLegacyDefaultRenderRoles(cfg.preCaptureDevice);
         }
+        if (restored) {
+            clearPreCaptureRecovery(cfg);
+            g_preCaptureRecoveryPending.store(false);
+            logLine("默认音频设备恢复完成，接管标记已清除");
+        } else {
+            g_preCaptureRecoveryPending.store(true);
+            logLine("默认音频设备恢复未完成，保留完整标记以便下次重试");
+        }
+        saveConfig(cfgPath, cfg);
     }
     // 设备标识：第一次运行生成一个，之后一直复用
     if (cfg.deviceId.empty()) {
@@ -3991,7 +4062,7 @@ int main(int argc, char** argv) {
             // muteGaveUp：本次运行已经因为「静音后采不到电平」放弃过自动静音，
             // 不再重试 —— 否则会话一重建就又静上，来回抖。
             if (cfg.muteLocalOnConnect && !g_takeoverActive.load() &&
-                cfg.preCaptureDevice.empty() &&
+                !hasPreCaptureRecovery(cfg) &&
                 !muteGaveUp && !g_mutedByUs.load()) {
                 g_wasMutedBefore.store(isSystemMuted());
                 // ★ 端点 id 拿不到就**不静音**（2026-10-30 实测事故）。

@@ -33,6 +33,13 @@ struct BridgeConfig {
     // 正常退出时会清空；如果程序崩了，启动时看到它非空就说明
     // 上次是异常退出，需要自动切回去，否则用户会以为电脑没声音了。
     std::string preCaptureDevice;
+    // 接管前三角色端点快照。mask: bit0=eConsole, bit1=eMultimedia, bit2=eCommunications。
+    // 平铺存储避免手写 JSON 数组的转义/ schema 问题；旧配置缺这些字段时 mask=0，
+    // 继续用 preCaptureDevice 名字恢复。preCaptureDevice 始终保留 eConsole 原名供旧版回退。
+    std::string preCaptureConsoleId;
+    std::string preCaptureMultimediaId;
+    std::string preCaptureCommunicationsId;
+    int         preCaptureDeviceMask = 0;
     bool        autoReconnect = true;
     bool        hideAppleTV = true;    // 列表里静默 Apple TV，只显示 HomePod
     // 无声音时待机：连续无声音若干秒就断开与接收端的连接，
@@ -78,6 +85,18 @@ struct BridgeConfig {
     // 未知值一律按 "en" 处理（见 i18n::fromConfigValue）。
     std::string language = "en";
 };
+
+inline bool hasPreCaptureRecovery(const BridgeConfig& c) {
+    return !c.preCaptureDevice.empty() || c.preCaptureDeviceMask != 0;
+}
+
+inline void clearPreCaptureRecovery(BridgeConfig& c) {
+    c.preCaptureDevice.clear();
+    c.preCaptureConsoleId.clear();
+    c.preCaptureMultimediaId.clear();
+    c.preCaptureCommunicationsId.clear();
+    c.preCaptureDeviceMask = 0;
+}
 
 // 静音待机是否真的启用。
 //

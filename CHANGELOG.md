@@ -3,6 +3,24 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.63] - 2026-11-29
+
+**中文**
+
+### 修复
+
+- 默认播放设备的接管与恢复现在逐角色记录和复核，不再只看主输出设备。
+- 异常退出后，未恢复成功的多媒体或通信角色会继续保留恢复标记并在下次启动重试。
+- 旧版配置恢复更保守：设备名无法唯一定位时保留标记，不再猜测或覆盖原本不同的物理设备。
+
+**English**
+
+### Fixed
+
+- Default playback-device takeover and recovery now snapshot and verify each role instead of checking only the main output.
+- Multimedia or communications roles that fail to recover keep their recovery marker and are retried on the next launch.
+- Legacy configuration recovery is more conservative: ambiguous device names keep the marker, and distinct physical devices are no longer overwritten by guesswork.
+
 ## [1.5.62] - 2026-11-29
 
 **中文**

@@ -1,9 +1,19 @@
-# 外部审查整改报告（2026-11-28 起，最新 v1.5.62）
+# 外部审查整改报告（2026-11-28 起，最新 v1.5.63）
 
 ## 范围
 
 外部审查报告 19 条发现 + 6 条性能优化 + 5 条测试缺口，逐条核对后：
 11 条成立、5 条部分成立、3 条误报。本报告记录实际改动与验证结果。
+
+## v1.5.63 持续循环第三轮：关闭 K5
+
+| 问题 | 整改 |
+|---|---|
+| 接管/回滚/启动恢复只复核 eConsole | 新增三角色端点 ID/mask，切换前持久化，回滚与启动恢复逐角色设置并复核 |
+| 快照查询失败与角色不存在混淆 | `known` 状态区分明确 `E_NOTFOUND` 与 COM/RPC 故障；未知故障放弃接管 |
+| 旧配置只有设备名 | 精确/唯一解析目标 ID，只恢复当前仍为虚拟设备的角色，物理角色保持 |
+| 恢复标记清理分散 | 新增 `clearPreCaptureRecovery()`，名字/ID/mask 统一清理 |
+| 配置兼容与测试 | 平铺 JSON 字段、mask 校验、特殊字符往返、旧配置/部分 mask/非法 mask/统一清理测试 |
 
 ## v1.5.62 持续循环第二轮
 
@@ -80,15 +90,16 @@
 
 - 构建：MSVC 19.51 / VS 2026 BuildTools，Release 全目标编译通过，只有既有 `fopen/getenv` 弃用警告。
 - 第一轮独立复核：finder 与 reviewer 一致确认 5 条问题；修复后 CTest 8/8，`run_gate` 4000+ 次并发断言通过，reviewer 最终确认“可发版”。
-- 第二轮独立复核：finder 与 reviewer 一致确认 7 项小闭环；修复后 CTest 9/9，新增 `peak_window` 代际/并发测试通过，reviewer 最终确认“可提交、可发版”。三角色原 ID 恢复继续挂账 K5。
+- 第二轮独立复核：finder 与 reviewer 一致确认 7 项小闭环；修复后 CTest 9/9，新增 `peak_window` 代际/并发测试通过，reviewer 最终确认“可提交、可发版”。
+- 第三轮 K5：三角色快照、逐角色恢复、旧名字保守迁移已实现；CTest 9/9，配置新增旧配置/mask/特殊字符/统一清理回归，reviewer 最终确认“可提交、可发版”，K5 关闭。
 - CTest：可写 `%TEMP%` 下 9/9 通过；`oneshot_args` 10/10 通过。默认短路径 `%TEMP%` 会让 `config_store` 的 `MoveFileExW` 返回 err=5，属本机环境问题，测试文件与实现均未改动。
 - 上游协议测试：`raop_core_tests`、`raop_loop_tests` 两套全部通过。
 - `check_docs.py`：仓库外 CWD 运行 27/27 全绿；三份 workflow YAML 解析通过。
 - 补丁 marker：5 行全部能在 `patches/upstream-airplay2-sender-cpp.patch` 中匹配；子模块补丁干净应用、覆盖 4 个文件。
 - ASan 配置：`AIRPLAY_BRIDGE_ASAN=ON` 时 `CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL`。
-- 产物版本：FileVersion/ProductVersion 均为 1.5.62。
+- 产物版本：FileVersion/ProductVersion 均为 1.5.63。
 - 运行冒烟：`--audio-devices` 与 `--list` 正常；扫描到 HomePod，当前默认输出为 Realtek，配置中无未恢复的接管标记。120 秒长连未完成：Harness 的进程包装未稳定返回，未把它记作通过。
 
 ## 交付边界
 
-- 本报告随 v1.5.62 代码提交；tag 推送后由 `release.yml` 构建安装包并发布。
+- 本报告随 v1.5.63 代码提交；tag 推送后由 `release.yml` 构建安装包并发布。
