@@ -11,3 +11,4 @@
 +    void setLatencyMs(int ms) {
 +        ap2_->eventIn  = hkdfSha512("Events-Salt",
 +    if (got < size_t(kFramesPerPacket) / 2) fadeInLeft_ = -1;
++constexpr size_t   kMaxPendingRtsp = 32;

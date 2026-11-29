@@ -3,6 +3,22 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.68] - 2026-11-29
+
+**中文**
+
+### 修复
+
+- RTSP 待响应请求现在有明确上限，接收端停止回复控制请求时会结束会话，不再无限占用内存。
+- 请求方法与响应路由合并为同一 FIFO，避免超限或异常时两条队列错位。
+
+**English**
+
+### Fixed
+
+- Pending RTSP requests now have a firm limit; a receiver that stops answering control requests ends the session instead of growing memory indefinitely.
+- Request methods and response routing now share one FIFO, preventing queue misalignment on overflow or errors.
+
 ## [1.5.67] - 2026-11-29
 
 **中文**

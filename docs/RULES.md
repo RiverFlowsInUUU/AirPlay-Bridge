@@ -337,6 +337,7 @@ CI 每次 push 都跑（`.github/workflows/check-docs.yml`），
   漏了「菜单回调里弹的窗」（v1.4.8 才补）。见 [PITFALLS.md](PITFALLS.md)。
 - **模态心跳也要及时处理失败** —— `pumpNonBlocking()` 只做一次快速回滚，
   完整 teardown/stop/join/刷盘回主循环；快速尝试状态只能由 false→true 的新失败重置。
+- **RTSP pending 必须单一有界 FIFO** —— 超限清队列、停 timer、关闭会话，越界请求不写网络；stop 的 TEARDOWN 不等待响应。
 - **采集 run/stop 用单一原子状态机** —— 禁止 `guard -> store(true)` 两段式。
 - **默认设备切换按三角色事务执行** —— 切换前持久化 ID/mask，回滚与启动恢复逐角色复核；任一失败保留完整快照，握手回调不得迟到接管。
 - **配置备份只接受完整 JSON** —— 损坏主文件绝不能覆盖唯一好 `.bak`。

@@ -14,9 +14,10 @@
 
 # ---- 特化：覆盖全局行（必须排在上面那行之后）----
 
-# 补丁永不转换 —— patch 上下文要与上游逐字节吻合
-*.patch  -text
-*.diff   -text
+# 补丁永不转换 —— patch 上下文要与上游逐字节吻合。
+# 上下文空行本身是单个空格，别把这种 patch 语法当成源文件尾随空白。
+*.patch  -text whitespace=-blank-at-eol
+*.diff   -text whitespace=-blank-at-eol
 
 # Windows 专用资源
 *.ico    binary

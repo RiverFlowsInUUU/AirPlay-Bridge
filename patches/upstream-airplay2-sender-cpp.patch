@@ -17,7 +17,7 @@ index 6f5c72d..c9d488b 100644
      else()
          target_compile_options(${target} PRIVATE -Wall -Wextra)
 diff --git a/src/raop_sender.cpp b/src/raop_sender.cpp
-index 0e282e1..f389ec4 100644
+index 0e282e1..6d232d8 100644
 --- a/src/raop_sender.cpp
 +++ b/src/raop_sender.cpp
 @@ -98,8 +98,12 @@ struct RaopAp2State {
@@ -33,7 +33,34 @@ index 0e282e1..f389ec4 100644
  constexpr int      kPayloadBytes    = kFramesPerPacket * kChannels * 2;
  constexpr int      kBacklogSize     = 1024;         // power of two
  constexpr int      kPacerMs         = 8;            // ~ 1 packet/tick
-@@ -419,13 +423,14 @@ void RaopSender::onFeedbackTimer_() {
+@@ -107,6 +111,7 @@ constexpr int      kMaxPacketsPerTick = 16;         // GUI-stall catch-up cap
+ constexpr int      kHandshakeTimeoutMs = 10000;
+ constexpr int      kPinWaitTimeoutMs  = 180000;     // 3 min, read a code off the TV
+ constexpr int      kFeedbackIntervalMs = 25000;     // pyatv KEEP_ALIVE_INTERVAL
++constexpr size_t   kMaxPendingRtsp = 32;            // bound parallel response FIFOs
+ // Cap the resampler's staging buffer (frames). ~0.2 s at 48 kHz, the
+ // engine ring itself is the deep buffer; this is just working set.
+ constexpr size_t   kInBufMaxFrames  = 8192;
+@@ -406,6 +411,18 @@ void RaopSender::onPinTimeout_() {
+                      "shows the AirPlay code, then try again.", name_));
+ }
+ 
++bool RaopSender::enqueuePendingRequest_(const std::string& method, bool isHttp) {
++    if (pendingRequests_.size() >= kMaxPendingRtsp) {
++        warn_("Cast: RAOP pending response FIFO exceeded {} entries", kMaxPendingRtsp);
++        pendingRequests_.clear();
++        disarm_(feedbackTimer_);
++        fail_("Too many pending RTSP responses");
++        return false;
++    }
++    pendingRequests_.push_back(PendingRequest{method, isHttp});
++    return true;
++}
++
+ void RaopSender::onFeedbackTimer_() {
+     if (state_ != State::Streaming) return;
+     if (airplay2_) {
+@@ -419,13 +436,13 @@ void RaopSender::onFeedbackTimer_() {
          // is matched by FIFO + discarded (handleResponse_ FEEDBACK no-op).
          std::string req = "POST /feedback RTSP/1.0\r\n";
          req += "CSeq: " + std::to_string(cseq_++) + "\r\n";
@@ -43,13 +70,63 @@ index 0e282e1..f389ec4 100644
          req += "Active-Remote: " + std::to_string(activeRemote_) + "\r\n";
          req += "Client-Instance: " + dacpId_ + "\r\n";
          req += "Content-Length: 0\r\n\r\n";
-         pendingMethods_.push_back("FEEDBACK");
-         pendingIsHttp_.push_back(false);   // ignored by handleResponse_
+-        pendingMethods_.push_back("FEEDBACK");
+-        pendingIsHttp_.push_back(false);   // ignored by handleResponse_
++        if (!enqueuePendingRequest_("FEEDBACK", false)) return;
 +
          writeRtsp_(req);
      } else {
          sendRequest_("POST", "/feedback", {}, {});
-@@ -723,7 +728,7 @@ void RaopSender::sendRequest_(const std::string& method, const std::string& uri,
+@@ -460,7 +477,7 @@ void RaopSender::start(const std::string& host, uint16_t port, const std::string
+     eventRecvCtr_ = 0;
+     eventEncBuf_.clear();
+     eventPlainBuf_.clear();
+-    pendingMethods_.clear();
++    pendingRequests_.clear();
+     rtspSession_.clear();
+     serverPort_ = controlPort_ = timingPort_ = 0;
+     framesSent_ = 0;
+@@ -476,7 +493,6 @@ void RaopSender::start(const std::string& host, uint16_t port, const std::string
+     pairStage_       = PairStage::None;   // never carry a stale stage in
+     waitingForPin_   = false;
+     triedTransientAfterPin403_ = false;
+-    pendingIsHttp_.clear();
+     digestRealm_.clear();
+     digestNonce_.clear();
+     pendingDigestMethod_.clear();
+@@ -508,6 +524,7 @@ void RaopSender::start(const std::string& host, uint16_t port, const std::string
+ }
+ 
+ void RaopSender::stop() {
++    pendingRequests_.clear();   // stopping: late replies must not route into TEARDOWN
+     if (state_ == State::Idle) return;
+     stopTimers_();
+     if (rtspConnected_ && (!rtspSession_.empty() || airplay2_)) {
+@@ -525,6 +542,7 @@ void RaopSender::stop() {
+     io_.tcpClose(RaopTcp::Control, true);
+     rtspConnected_ = false;
+     releaseSockets_();
++    pendingRequests_.clear();   // TEARDOWN is best-effort; no response is awaited
+     // Free the backlog payloads (~1.4 MB when full).
+     for (auto& b : backlog_) std::string().swap(b);
+     backlogSeq_.assign(kBacklogSize, -1);
+@@ -543,6 +561,7 @@ void RaopSender::releaseSockets_() {
+ }
+ 
+ void RaopSender::fail_(const std::string& why) {
++    pendingRequests_.clear();
+     warn_("Cast: RAOP error, {}", why);
+     const bool wasStarting = state_ != State::Streaming;
+     state_ = State::Idle;
+@@ -597,6 +616,7 @@ void RaopSender::onTcpClosed(RaopTcp ch, const std::string& reason) {
+         return;
+     }
+     rtspConnected_ = false;
++    pendingRequests_.clear();
+     if (state_ == State::Idle) return;   // our own stop(), quiet
+     if (!reason.empty()) { fail_(reason); return; }   // socket error, not a FIN
+     const bool wasStarting = state_ != State::Streaming;
+@@ -723,7 +743,7 @@ void RaopSender::sendRequest_(const std::string& method, const std::string& uri,
                                const Extra& extra) {
      std::string req = method + " " + uri + " RTSP/1.0\r\n";
      req += "CSeq: " + std::to_string(cseq_++) + "\r\n";
@@ -58,7 +135,17 @@ index 0e282e1..f389ec4 100644
      req += "DACP-ID: " + dacpId_ + "\r\n";
      req += "Active-Remote: " + std::to_string(activeRemote_) + "\r\n";
      req += "Client-Instance: " + dacpId_ + "\r\n";
-@@ -816,6 +821,19 @@ void RaopSender::onEventReadyRead_(std::span<const uint8_t> bytes) {
+@@ -743,8 +763,7 @@ void RaopSender::sendRequest_(const std::string& method, const std::string& uri,
+         req += "Content-Length: " + std::to_string(body.size()) + "\r\n";
+     req += "\r\n";
+     req += body;
+-    pendingMethods_.push_back(method);
+-    pendingIsHttp_.push_back(false);       // RTSP reply
++    if (!enqueuePendingRequest_(method, false)) return;
+     // Remember the last handshake request so a 401 can re-issue it with auth.
+     pendingDigestMethod_ = method;
+     pendingDigestUri_    = uri;
+@@ -816,6 +835,19 @@ void RaopSender::onEventReadyRead_(std::span<const uint8_t> bytes) {
          }
          eventPlainBuf_.append(reinterpret_cast<const char*>(dec->data()), dec->size());
          eventEncBuf_.erase(0, need);
@@ -78,7 +165,7 @@ index 0e282e1..f389ec4 100644
      }
      // Answer each complete RTSP request with an encrypted 200 OK.
      for (;;) {
-@@ -829,9 +847,24 @@ void RaopSender::onEventReadyRead_(std::span<const uint8_t> bytes) {
+@@ -829,9 +861,24 @@ void RaopSender::onEventReadyRead_(std::span<const uint8_t> bytes) {
              if (colon == std::string::npos || colon == 0) continue;
              const std::string k = trimAscii(lowerAscii(t.substr(0, colon)));
              const std::string v = trimAscii(t.substr(colon + 1));
@@ -104,7 +191,7 @@ index 0e282e1..f389ec4 100644
          const size_t total = headEnd + 4 + size_t(contentLen > 0 ? contentLen : 0);
          if (eventPlainBuf_.size() < total) break;   // body still arriving
          eventPlainBuf_.erase(0, total);
-@@ -839,7 +872,7 @@ void RaopSender::onEventReadyRead_(std::span<const uint8_t> bytes) {
+@@ -839,7 +886,7 @@ void RaopSender::onEventReadyRead_(std::span<const uint8_t> bytes) {
          // no Content-Length/Audio-Latency (those can corrupt the receiver's
          // realtime timeline). Echo CSeq when the request carried one.
          std::string resp = "RTSP/1.0 200 OK\r\n";
@@ -113,7 +200,34 @@ index 0e282e1..f389ec4 100644
          if (!cseq.empty()) resp += "CSeq: " + cseq + "\r\n";
          resp += "\r\n";
          const int rlen = int(resp.size());
-@@ -1126,6 +1159,7 @@ void RaopSender::startStreaming_() {
+@@ -933,21 +980,19 @@ void RaopSender::onRtspReadyRead_(std::span<const uint8_t> bytes) {
+         }
+         const std::vector<std::string> parts = splitOn(statusLine, ' ');
+         const int code = toInt(parts.size() > 1 ? parts[1] : std::string());
+-        if (pendingMethods_.empty()) {
++        if (pendingRequests_.empty()) {
+             warn_("Cast: RAOP unexpected response (code {})", code);
+             continue;
+         }
+-        const std::string method = pendingMethods_.front();
+-        pendingMethods_.pop_front();
+-        bool replyIsHttp = false;
+-        if (!pendingIsHttp_.empty()) { replyIsHttp = pendingIsHttp_.front(); pendingIsHttp_.pop_front(); }
++        const PendingRequest pending = pendingRequests_.front();
++        pendingRequests_.pop_front();
+ 
+         // v0.66.x Phase 2/3, route HTTP-mode replies (pairing / AP2
+         // plists) to the pairing dispatcher; everything else is RTSP.
+-        if (replyIsHttp) {
++        if (pending.isHttp) {
+             onPairingResponse_(code, headers, body);
+         } else {
+-            handleResponse_(method, code, headers);
++            handleResponse_(pending.method, code, headers);
+         }
+         if (state_ == State::Idle) return;   // fail_ during dispatch
+     }
+@@ -1126,6 +1171,7 @@ void RaopSender::startStreaming_() {
      startTs_ = ntp2ts(ntpNow_(), kRaopRate);
      framesSent_ = 0;
      firstAudio_ = true;
@@ -121,8 +235,12 @@ index 0e282e1..f389ec4 100644
      clockStart_ = now_();
      sendSyncPacket_(true);   // first sync carries the marker bit
      arm_(syncTimer_);
-@@ -1180,7 +1214,7 @@ void RaopSender::httpPost_(const std::string& uri, const std::string& contentTyp
-     // route the reply back to onPairingResponse_ via pendingIsHttp_.
+@@ -1177,10 +1223,10 @@ void RaopSender::httpPost_(const std::string& uri, const std::string& contentTyp
+     // POST over the SAME TCP socket as RTSP. Real receivers parse both an
+     // RTSP and an HTTP request line on this connection (pyatv uses one
+     // multiplexed HttpConnection); we send a proper HTTP/1.1 request and
+-    // route the reply back to onPairingResponse_ via pendingIsHttp_.
++    // route the reply back to onPairingResponse_ via PendingRequest.isHttp.
      std::string req = "POST " + uri + " HTTP/1.1\r\n";
      req += "CSeq: " + std::to_string(cseq_++) + "\r\n";
 -    req += "User-Agent: AirPlay/550.10\r\n";
@@ -130,7 +248,17 @@ index 0e282e1..f389ec4 100644
      req += "Connection: keep-alive\r\n";
      req += "X-Apple-HKP: " +
             std::to_string(authMethod_ == RaopDeviceInfo::Auth::HapTransient ? 4 : 3) + "\r\n";
-@@ -1548,6 +1582,18 @@ void RaopSender::handlePairSetupM4_(const std::string& body) {
+@@ -1198,8 +1244,7 @@ void RaopSender::httpPost_(const std::string& uri, const std::string& contentTyp
+     req += "Content-Length: " + std::to_string(body.size()) + "\r\n";
+     req += "\r\n";
+     req += body;
+-    pendingMethods_.push_back("POST");
+-    pendingIsHttp_.push_back(true);
++    if (!enqueuePendingRequest_("POST", true)) return;
+     writeRtsp_(req);
+     if (!waitingForPin_) arm_(timeout_);
+ }
+@@ -1548,6 +1593,18 @@ void RaopSender::handlePairSetupM4_(const std::string& body) {
          ap2_->controlIn  = hkdfSha512("Control-Salt",
                                        "Control-Read-Encryption-Key",
                                        ap2_->sharedSecret, 32);
@@ -149,7 +277,7 @@ index 0e282e1..f389ec4 100644
          pairStage_ = PairStage::Done;
          afterAuthOk_();
          return;
-@@ -1743,7 +1789,7 @@ void RaopSender::sendAp2Rtsp_(const std::string& method, const std::string& uri,
+@@ -1743,7 +1800,7 @@ void RaopSender::sendAp2Rtsp_(const std::string& method, const std::string& uri,
                                const std::string& body) {
      std::string req = method + " " + uri + " RTSP/1.0\r\n";
      req += "CSeq: " + std::to_string(cseq_++) + "\r\n";
@@ -158,7 +286,17 @@ index 0e282e1..f389ec4 100644
      req += "DACP-ID: " + dacpId_ + "\r\n";
      req += "Active-Remote: " + std::to_string(activeRemote_) + "\r\n";
      req += "Client-Instance: " + dacpId_ + "\r\n";
-@@ -1781,11 +1827,13 @@ void RaopSender::sendAp2SetupSession_() {
+@@ -1756,8 +1813,7 @@ void RaopSender::sendAp2Rtsp_(const std::string& method, const std::string& uri,
+         req += "Content-Length: " + std::to_string(body.size()) + "\r\n";
+     req += "\r\n";
+     req += body;
+-    pendingMethods_.push_back(method);
+-    pendingIsHttp_.push_back(true);   // reply has a plist body -> pairing dispatcher
++    if (!enqueuePendingRequest_(method, true)) return;   // plist body -> pairing dispatcher
+     writeRtsp_(req);
+     arm_(timeout_);
+ }
+@@ -1781,11 +1837,13 @@ void RaopSender::sendAp2SetupSession_() {
      d.emplace_back("macAddress", Value::str(identity_.deviceId));
      d.emplace_back("model", Value::str(identity_.model));
      d.emplace_back("name", Value::str(identity_.name));
@@ -176,7 +314,7 @@ index 0e282e1..f389ec4 100644
      d.emplace_back("statsCollectionEnabled", Value::boolean(false));
      const auto body = airplay::bplist::encode(Value::object(std::move(d)));
      pairStage_ = PairStage::Ap2Session;
-@@ -1859,6 +1907,26 @@ void RaopSender::sendAp2SetupStream_() {
+@@ -1859,6 +1917,26 @@ void RaopSender::sendAp2SetupStream_() {
      stream.emplace_back("controlPort", Value::integer(localControlPort_));
      stream.emplace_back("ct", Value::integer(2));        // ALAC
      stream.emplace_back("isMedia", Value::boolean(true));
@@ -203,7 +341,7 @@ index 0e282e1..f389ec4 100644
      stream.emplace_back("latencyMax", Value::integer(88200));
      stream.emplace_back("latencyMin", Value::integer(11025));
      stream.emplace_back("shk", Value::bytes(ap2_->audioKey));
-@@ -1979,7 +2047,60 @@ std::string RaopSender::encodeAlacFrame_(const int16_t* frames, int nFrames) {
+@@ -1979,7 +2057,60 @@ std::string RaopSender::encodeAlacFrame_(const int16_t* frames, int nFrames) {
  
  void RaopSender::sendAudioPacket_() {
      int16_t frames[kFramesPerPacket * kChannels];
@@ -266,7 +404,7 @@ index 0e282e1..f389ec4 100644
      // 12-byte RTP header (big-endian, shared by AP1 + AP2).
      std::string header;
 diff --git a/src/raop_sender.h b/src/raop_sender.h
-index 5560966..985bd73 100644
+index 5560966..f993a4c 100644
 --- a/src/raop_sender.h
 +++ b/src/raop_sender.h
 @@ -142,6 +142,19 @@ public:
@@ -289,18 +427,43 @@ index 5560966..985bd73 100644
      // Now-playing metadata pushed to the receiver via DMAP-tagged
      // SET_PARAMETER (title/artist/album) + the cover as image/jpeg|png.
      // Stored when not streaming and (re)sent on the next RECORD; sent
-@@ -320,6 +333,10 @@ private:
+@@ -204,6 +217,7 @@ private:
+     void sendRequest_(const std::string& method, const std::string& uri,
+                       const std::string& contentType, const std::string& body,
+                       const Extra& extra = {});
++    bool enqueuePendingRequest_(const std::string& method, bool isHttp);
+     std::string rtspUri_() const;
+     // Write to the RTSP socket, ChaCha20-Poly1305-framing the bytes when the
+     // AP2 control channel is encrypted (post pair-verify); plaintext otherwise.
+@@ -248,7 +262,7 @@ private:
+     // AP2 SETUP/RECORD etc. are RTSP methods on the rtsp://host/sessionId URI
+     // (NOT a POST /setup path, that 404s), but their replies carry a
+     // binary-plist body, so they route through the body-capturing pairing
+-    // dispatcher (pendingIsHttp_=true) just like the pairing POSTs.
++    // dispatcher (PendingRequest.isHttp=true) just like the pairing POSTs.
+     void sendAp2Rtsp_(const std::string& method, const std::string& uri,
+                       const std::string& contentType, const std::string& body);
+     void sendAp2SetupSession_();
+@@ -320,7 +334,17 @@ private:
      uint64_t    eventRecvCtr_ = 0;
      std::string eventEncBuf_;     // raw (still-encrypted) bytes from the receiver
      std::string eventPlainBuf_;   // decrypted RTSP request stream
+-    std::deque<std::string> pendingMethods_;   // FIFO: request -> response routing
 +    // Upper bound for the decrypted event-request stream. Mirrors the
 +    // control-channel cap (4 MiB): a receiver that never terminates a head,
 +    // or declares a huge Content-Length, must not grow this without bound.
 +    static constexpr size_t kMaxEventPlainBuf = 4u * 1024u * 1024u;
-     std::deque<std::string> pendingMethods_;   // FIFO: request -> response routing
++    struct PendingRequest {
++        std::string method;
++        bool isHttp = false;
++    };
++    // 严格 FIFO：响应按发送顺序匹配，不单独校验 CSeq。单一容器保证
++    // method 与路由类型永远等长，不会出现两队列漂移。
++    std::deque<PendingRequest> pendingRequests_;
      int         cseq_ = 0;
      uint32_t    sessionId_ = 0;          // RTSP URI id; doubles as RTP SSRC
-@@ -343,9 +360,17 @@ private:
+     std::string dacpId_;                 // DACP-ID / Client-Instance header
+@@ -343,9 +367,17 @@ private:
      Clock::time_point clockStart_{};     // monotonic pacing reference
      uint64_t startTs_ = 0;       // NTP-derived start timestamp (pyatv model)
      uint64_t framesSent_ = 0;    // 44.1 kHz frames put on the wire
@@ -319,8 +482,20 @@ index 5560966..985bd73 100644
      double   pendingVolumeDb_ = kNoVolume;   // setVolume before RECORD
  
      // -- input conditioning (device rate -> 44.1 kHz) -----------------
+@@ -395,11 +427,6 @@ private:
+     // never pulls in airplay_crypto.h.
+     std::unique_ptr<RaopAp2State> ap2_;
+ 
+-    // HTTP-over-RTSP-socket reply routing (pairing + AP2 plists). When a
+-    // POST is in flight we capture its body and dispatch to the pairing
+-    // handlers instead of the RTSP handlers.
+-    std::deque<bool> pendingIsHttp_;     // parallel to pendingMethods_
+-
+     // RTSP digest-auth retry state (pw=true): on a 401 we capture the
+     // realm+nonce and re-send the failed request with an Authorization
+     // header exactly once.
 diff --git a/test/core_tests.cpp b/test/core_tests.cpp
-index 0f72065..2455914 100644
+index 0f72065..ce1119d 100644
 --- a/test/core_tests.cpp
 +++ b/test/core_tests.cpp
 @@ -648,6 +648,42 @@ std::vector<int16_t> rampExpect(size_t samples, int16_t seed = 0) {
@@ -534,7 +709,7 @@ index 0f72065..2455914 100644
      // 10 packets consume 3520 output frames ~ 3831 input frames
      for (int i = 0; i < 10; ++i) r.advance(8);
      dgs = r.io.takeUdp();
-@@ -1447,6 +1531,137 @@ void testResampler() {
+@@ -1447,6 +1531,192 @@ void testResampler() {
  
  } // namespace
  
@@ -669,13 +844,69 @@ index 0f72065..2455914 100644
 +
 +
 +
++void testPendingQueueOverflow() {
++    g_test = "pending RTSP queue bound";
++    {
++        Rig r;
++        runAp2Handshake(r, FakeReceiver::Mode::Ap2Transient, RaopDeviceInfo::Auth::HapTransient);
++        REQUIRE(r.launchedOk && *r.launchedOk, "AP2 streaming before feedback overflow");
++        r.io.takeTcp(RaopTcp::Control);
++        for (int i = 0; i < 32; ++i) {
++            r.advance(2000);
++            r.io.takeTcp(RaopTcp::Control);   // receiver deliberately never answers FEEDBACK
++            r.io.takeUdp();
++            CHECK(r.sender->active(), "pending FIFO remains active through the bound");
++        }
++        const int closedBefore = r.closedCount;
++        r.advance(2000);
++        CHECK(r.io.takeTcp(RaopTcp::Control).empty(), "overflow request is not written");
++        r.io.takeUdp();   // a pacer packet may share the overflow tick
++        CHECK(!r.sender->active(), "pending FIFO overflow fails the session");
++        CHECK(r.closedCount == closedBefore + 1, "overflow reports closed exactly once");
++        CHECK(!r.io.tcpOpen[0] && !r.io.anyUdpOpen(), "overflow closes control and UDP sockets");
++        for (int i = 0; i < 3; ++i) {
++            r.advance(2000);
++            CHECK(r.io.takeTcp(RaopTcp::Control).empty() && r.io.takeUdp().empty(),
++                  "feedback timer stays stopped after overflow");
++        }
++    }
++    {
++        Rig r;
++        runAp2Handshake(r, FakeReceiver::Mode::Ap2Transient, RaopDeviceInfo::Auth::HapTransient);
++        REQUIRE(r.launchedOk && *r.launchedOk, "AP2 streaming before volume overflow");
++        r.io.takeTcp(RaopTcp::Control);
++        for (int i = 0; i < 32; ++i) {
++            r.sender->setVolume(double(i));
++            r.io.takeTcp(RaopTcp::Control);   // no SET_PARAMETER replies
++        }
++        CHECK(r.sender->active(), "volume requests stay active through the bound");
++        r.sender->setVolume(50.0);
++        CHECK(r.io.takeTcp(RaopTcp::Control).empty(), "overflow volume request is not written");
++        CHECK(!r.sender->active() && r.closedCount == 1, "volume overflow fails and closes once");
++    }
++    {
++        Rig r;
++        runAp2Handshake(r, FakeReceiver::Mode::Ap2Transient, RaopDeviceInfo::Auth::HapTransient);
++        REQUIRE(r.launchedOk && *r.launchedOk, "AP2 streaming before stop with full FIFO");
++        for (int i = 0; i < 32; ++i) {
++            r.advance(2000);
++            r.io.takeTcp(RaopTcp::Control);
++        }
++        r.sender->stop();
++        CHECK(!r.io.takeTcp(RaopTcp::Control).empty(), "stop still writes best-effort TEARDOWN");
++        CHECK(!r.sender->active() && r.closedCount == 0, "full FIFO stop does not recursively fail");
++        CHECK(!r.io.anyUdpOpen(), "full FIFO stop releases UDP");
++    }
++}
++
  int main() {
      std::printf("== raop core tests (in-process fake receiver, no sockets) ==\n");
      testFormatter();
-@@ -1456,6 +1671,7 @@ int main() {
+@@ -1456,6 +1726,8 @@ int main() {
      testAp2PinPairingThenStoredCredentials();
      testStrictReceiverAuth();
      testFailurePaths();
++    testPendingQueueOverflow();
 +    testEventChannelMalformedContentLength();
      testIdentityAndDigest();
      testResampler();
