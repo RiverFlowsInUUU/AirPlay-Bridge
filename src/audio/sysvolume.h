@@ -62,8 +62,10 @@ std::string getDefaultRenderDeviceName();
 
 // 按设备名切换默认播放设备（三个角色一起切）。优先精确名；没有精确名时，
 // 只在子串候选唯一才回退，避免 CABLE Input / CABLE Input (Legacy) 切错。
-// 返回 true 表示成功。
-bool setDefaultRenderDevice(const std::string& nameSubstring);
+// 返回 true 表示 eConsole 已确认切到目标；失败时恢复三角色快照。
+// rollbackFailed 非空时，若回滚也没完成会置 true，调用方必须保留恢复标记。
+bool setDefaultRenderDevice(const std::string& nameSubstring,
+                            bool* rollbackFailed = nullptr);
 
 // 列出所有活动输出设备名
 std::vector<std::string> listRenderDevices();

@@ -290,16 +290,16 @@ bool WasapiCapture::open(std::string* errOut) {
     //   但清空有前提：采集 worker 持有 devices[i] 的裸指针，**跑着的时候
     //   清就是悬垂** —— 所以 open() 只服务「没在跑」的对象（要先 stop()
     //   并等 worker 退出，join 由调用方负责，与 run() 的契约一致）。
-    //   顺带清掉上一轮可能残留的停止意图（见 stopRequested_）。
+    //   顺带清掉上一轮可能残留的停止意图（见 RunGate）。
     //   （2026-10-24 二次全面复审 R1/R2）
-    if (running_.load()) {
+    if (runGate_.isRunning()) {
         return fail("open() while capture is running");
     }
     if (!impl_->devices.empty()) {
         impl_->devices.clear();
         impl_->queues.clear();
     }
-    stopRequested_.store(false);
+    runGate_.reset();
 
     std::vector<ComPtr<IMMDevice>> targets;
     // 配置端点打不开时允许回退系统默认（DefaultOnly 且真用上了配置端点）。
@@ -415,28 +415,15 @@ uint32_t WasapiCapture::deviceChannels() const { return 2; }
 void WasapiCapture::run(const AudioChunkCallback& cb) {
     if (!impl_ || impl_->devices.empty()) return;
 
-    // ★ 这里不再无条件下 running_。
-    //
-    //   原来是 run() 开头 running_.store(true) —— 如果调用方先 stop()
-    //   再 run()（stop 立即返回到另一次 run 开始之间），那一行会把
-    //   刚下的停止请求整个吞掉，线程永远退不出去。
-    //   （2026-10-23 外部审查 P3）
-    //
-    //   2026-10-24 二次全面复审 R2 补上另一半：只看 running_ 仍然不够 ——
-    //   running_==false 区分不出「从未跑过」和「已请求停止」，
-    //   stop() 先到的停止意图会被这次 run() 吞掉（最坏：调用方 join
-    //   永远不返回）。停止意图单独记在 stopRequested_ 里：
-    //     · stop() 置位（并清 running_）
-    //     · run() 看到「还在跑」**或**「已请求停止」都不启动
-    //     · open() 清位 —— 想复用对象就重新 open，这是唯一的重置入口
-    //   当前调用序（每对象恰好一次 run、stop 总在其后）不会触发，
-    //   但契约现在由代码保证，不再靠调用顺序。
-    if (running_.load() || stopRequested_.load()) {
+    // ★ 用 CAS 原子声明 Run：stop() 先到时状态已是 StopRequested，
+    //   tryStart 必失败；tryStart 先成功后 stop() 立即使所有循环退出。
+    //   不再使用 check -> store(true) 的两段写法，消除 stop 恰好落在
+    //   两者之间时把停止意图覆盖、导致 producer.join() 永久等待的竞态。
+    if (!runGate_.tryStart()) {
         // 上一轮还在跑，或停止请求先于 run() 到达 —— 都不启动。
-        // 想再跑就重新 open()（它会清掉停止意图）。
+        // 想再跑就重新 open()（它会 reset 状态机）。
         return;
     }
-    running_.store(true);
 
     // ---- 每台设备一个采集线程 ----
     startFailures_.store(0);   // 每次开始采集都从 0 算
@@ -495,7 +482,7 @@ void WasapiCapture::run(const AudioChunkCallback& cb) {
             HRESULT hr = dc->client->Start();
             if (FAILED(hr)) {
                 // ★ 不能只是 return —— 那会让上层以为「还在跑」：
-                //   running_ 仍是 true、界面显示已连接、却一个采样都收不到。
+                //   状态机仍是 Running、界面显示已连接、却一个采样都收不到。
                 //   记下失败数，上层读 startFailures()/runtimeFailures() 后走重连
                 //   （2026-10-18 第四轮外部审查 P2-1）。
                 startFailures_.fetch_add(1);
@@ -503,7 +490,7 @@ void WasapiCapture::run(const AudioChunkCallback& cb) {
             }
             dc->running.store(true);
 
-            while (running_.load() && dc->running.load()) {
+            while (runGate_.isRunning() && dc->running.load()) {
                 // ★ 等 200ms,无论事件到没到都往下拉一次 —— 不能超时就 continue。
                 //   设备失效（AUDCLNT_E_DEVICE_INVALIDATED）只能从 GetBuffer 拿到，
                 //   而 MSDN 不保证失效时引擎一定补发一次事件：只等事件的话，
@@ -562,7 +549,7 @@ void WasapiCapture::run(const AudioChunkCallback& cb) {
     std::vector<int32_t> take;
     std::vector<int16_t> out;
 
-    while (running_.load()) {
+    while (runGate_.isRunning()) {
         std::this_thread::sleep_for(std::chrono::milliseconds(cfg_.bufferMs));
 
         // 取各队列里最大的帧数：谁有数据按谁来，没数据的补静音。
@@ -610,15 +597,13 @@ void WasapiCapture::run(const AudioChunkCallback& cb) {
     }
 
     for (auto& t : workers) if (t.joinable()) t.join();
-    running_.store(false);
+    runGate_.requestStop();
 }
 
 void WasapiCapture::stop() {
-    // 停止意图先置位再清 running_ —— 顺序无所谓（run() 两个都看），
-    // 但必须置位：这是「这个对象被要求停过」的唯一记录，
-    // 之后没重新 open() 就 run() 会被挡下（见 run() 里的说明）。
-    stopRequested_.store(true);
-    running_.store(false);
+    // 单一状态机切到 StopRequested：已在 run() 中的循环立即退出，
+    // 尚未进入 run() 的 tryStart() 也会失败。重新 open() 是唯一 reset 入口。
+    runGate_.requestStop();
     if (impl_) {
         for (auto& d : impl_->devices) {
             d->running.store(false);

@@ -2493,6 +2493,11 @@ struct Session {
     // 连接/采集失败后必须尽快拆掉接管、采集和发送线程。
     // 主循环在 pump 返回后消费；同步失败则在 start() 内直接 teardown。
     std::atomic<bool> needsCleanup{false};
+    // 直连旧 IP 的异步握手失败后，下一轮必须走设备发现，不能永远重试旧地址。
+    std::atomic<bool> directHostInvalidated{false};
+    std::atomic<bool> usingRememberedHost{false};
+    // 失败收尾的 steady_clock 毫秒时间；模态心跳消费时主循环也能重置退避。
+    std::atomic<long long> lastFailureMs{0};
 
     // ---- 无声音时待机 ----
     // 静音满配置的秒数就把整个会话拆掉（接收端屏幕随之熄灭）。
@@ -2663,15 +2668,11 @@ struct Session {
 
         RaopEvents ev;
         ev.launched = [this](bool ok, const std::string& e) {
-            // 连上了：记住当前默认设备，然后切到虚拟声卡。
-            // 这样系统声音不再走向物理音箱，而是进了虚拟声卡；
-            // 我们从虚拟声卡采集推给 HomePod —— 电脑自己静悄悄。
-            // 连上了：确认已经接管（把默认设备切到虚拟声卡）。
-            // 真正的切换在 start() 里、打开采集之前就做了 —— 见那边的注释，
-            // 这里只是兜底调用：如果 start 时没切成（比如当时没装虚拟声卡），
-            // 现在再试一次。函数本身幂等，切过就直接返回。
+            // 连上了：只确认 start() 在采集绑定前建立的接管状态。
+            // 这里绝不能迟到重试接管：capture 已经绑好端点，此时再切默认设备
+            // 会把系统音频改走虚拟声卡，而采集仍听旧端点，形成“已连接但无声”。
+            // 临时接管失败时保持监听复制模式，下一轮会话再尝试。
             if (ok) {
-                maybeTakeOverRenderDevice();
                 if (g_takeoverActive.load()) {
                     // 已接管：声音进了虚拟声卡，由我们采集后推给 HomePod，
                     // 电脑自己不出声。
@@ -2749,14 +2750,21 @@ struct Session {
                 launchSyncFailed.store(true);
                 wantReconnect.store(true);
                 needsCleanup.store(true);
+                if (usingRememberedHost.load() && !directHostInvalidated.exchange(true)) {
+                    logLine("历史地址直连失败，下一轮改为扫描局域网重新定位设备");
+                }
             }
         };
         ev.closed = [this]() {
-            connected.store(false);
+            const bool wasConnected = connected.exchange(false);
             if (onConnected) onConnected(false);
             if (onStatus) onStatus(i18n::tr("连接断开"));
             wantReconnect.store(true);
             needsCleanup.store(true);
+            if (!wasConnected && usingRememberedHost.load() &&
+                !directHostInvalidated.exchange(true)) {
+                logLine("历史地址直连失败，下一轮改为扫描局域网重新定位设备");
+            }
         };
         ev.pinRequired = [](const std::string&) {};
         ev.credentialsObtained = [](const std::string&, const std::string&) {};
@@ -2939,7 +2947,7 @@ struct Session {
             // 那会让主循环把一个 Idle 会话当成在跑，界面显示「已连接」
             // 但实际没有音频（2026-10-18 第四轮外部审查 P2-2）。
             // 同步失败不会再有 pump 来触发收尾，必须在这里立刻拆掉接管和采集。
-            teardown();
+            consumeCleanup();
             return false;
         }
         running.store(true);
@@ -3006,6 +3014,15 @@ struct Session {
         }
     }
 
+    // 失败收尾统一入口：必须等 sender 回调栈返回后再 teardown，
+    // 主循环和模态心跳都调用它，避免弹窗期间本机输出长时间停在虚拟声卡。
+    bool consumeCleanup() {
+        if (!needsCleanup.exchange(false)) return false;
+        lastFailureMs.store(steadyNowMs());
+        teardown();
+        return true;
+    }
+
     // 非阻塞版本，给「菜单打开期间的心跳」用。
     //
     // 默认的 pump() 最多会阻塞 50ms（等 socket 或下一个 deadline）。
@@ -3014,15 +3031,19 @@ struct Session {
     // 流媒体正常时 deadline 很近、pump 秒回，所以平时看不出来；
     // 一旦连接失败（sender 空转没有近 deadline），每次就阻塞满 50ms。
     void pumpNonBlocking() {
-        if (!sender) return;
+        if (!sender) {
+            consumeCleanup();
+            return;
+        }
         setPhase(PHASE_NET_PUMP);
         loop->pump(*sender, std::chrono::milliseconds(0));
+        consumeCleanup();
     }
 
     // 把系统默认播放设备切到虚拟声卡（接管），让声音进 CABLE、由我们采集。
     //
     // **幂等**：已经切过（savedRenderDevice 非空）就直接返回。
-    // 两处调用：Session::start() 里（打开采集**之前**）和 ev.launched 里（兜底）。
+    // 只允许在 Session::start() 打开采集**之前**调用；握手回调不得迟到重试。
     //
     // 为什么必须在打开采集之前切：采集的 deviceId 留空时会取「此刻的默认设备」
     // 并绑死上去，之后系统默认设备再变它也不跟。原来接管发生在握手成功之后，
@@ -3044,7 +3065,23 @@ struct Session {
         //   而 HomePod 晚 200ms，听起来就是回声。现在退而求其次也能接管。
         std::string target;
         for (const char* name : kVirtualSinks) {
-            if (setDefaultRenderDevice(name)) { target = name; break; }
+            bool rollbackFailed = false;
+            if (setDefaultRenderDevice(name, &rollbackFailed)) { target = name; break; }
+            if (rollbackFailed) {
+                // 切换失败且三角色快照也没恢复完：必须把它当作“已接管但待恢复”，
+                // 否则退出/断开后没有标记，本机输出可能永久停在虚拟端点。
+                savedRenderDevice = cur;
+                g_takeoverActive.store(true);
+                if (cfg && !cfgPath.empty()) {
+                    BridgeConfig tmp;
+                    loadConfig(cfgPath, tmp);
+                    tmp.preCaptureDevice = cur;
+                    saveConfig(cfgPath, tmp);
+                }
+                logLine("默认设备切换失败且回滚未完成，已保留恢复标记供下次启动重试");
+                takeoverUnavailable = true;
+                return;
+            }
         }
         if (target.empty()) {
             logLine("未找到虚拟声卡：无法隔离系统声音，它仍会送往电脑的输出设备");
@@ -4028,8 +4065,9 @@ int main(int argc, char** argv) {
         // 菜单开着等用户点是正常的，不该被看门狗当成卡死；
         // 反过来，菜单真卡住时这里就不跳了，看门狗照抓不误。
         g_mainTick.store(steadyNowMs());
-        // 必须用非阻塞版本 —— 见 Session::pumpNonBlocking 的注释
-        if (sess.running.load()) sess.pumpNonBlocking();
+        // 必须用非阻塞版本；即使 running 已被失败回调清掉，也要继续调用，
+        // 让 pumpNonBlocking 消费 needsCleanup，及时恢复本机默认输出。
+        sess.pumpNonBlocking();
     });
 
     std::vector<AirPlayDevice> discovered;
@@ -4075,13 +4113,16 @@ int main(int argc, char** argv) {
                         // IP 被别的设备占了。这条只记日志，不改连接目标 ——
                         // 设备换 IP 后按 deviceid 重新找是另一条已存在的逻辑。
                         logLine("注意: " + sess.host + " 上应答的设备与上次记录的不是同一台（" +
-                                probed.deviceId + " != " + sess.deviceId + "）");
+                                probed.deviceId + " != " + sess.deviceId + "），改走扫描");
+                        sess.directHostInvalidated.store(true);
+                        return false;
                     } else {
                         sess.deviceFirmware = deviceFirmwareLabel(probed);
                     }
                 }
             }
         }
+        sess.usingRememberedHost.store(true);
         std::string err;
         return sess.start(err, true);
     };
@@ -4122,7 +4163,9 @@ int main(int argc, char** argv) {
 
         // 直连路径：skipResolve 走它；forceScan（重新扫描）不走 ——
         // 用户点"重新扫描"就是要真扫，不能被记住的设备挡住。
-        const bool tryDirect = skipResolve || (!forceScan && !cfg.lastHost.empty());
+        const bool tryDirect = skipResolve ||
+                               (!forceScan && !cfg.lastHost.empty() &&
+                                !sess.directHostInvalidated.load());
         if (tryDirect) {
             if (startWithRememberedDevice(!skipResolve)) return;   // 直连成功
             // 直连失败：静默回落。这里绝不能弹「启动失败」——
@@ -4131,6 +4174,7 @@ int main(int argc, char** argv) {
         }
 
         if (resolveDevice(sess, cfg, discovered, lastScanMs, forceScan)) {
+            sess.usingRememberedHost.store(false);
             std::string err;
             if (!sess.start(err)) {
                 tray.setTooltip(i18n::tr("AirPlay Bridge - 启动失败"));
@@ -4141,6 +4185,7 @@ int main(int argc, char** argv) {
                 if (!sess.deviceId.empty()) cfg.lastDeviceId = sess.deviceId;
                 if (!sess.deviceName.empty()) cfg.lastDeviceName = sess.deviceName;
                 saveConfig(cfgPath, cfg);
+                sess.directHostInvalidated.store(false);
             }
         } else {
             tray.setTooltip(i18n::tr("AirPlay Bridge - 未找到设备"));
@@ -4627,6 +4672,7 @@ int main(int argc, char** argv) {
                     sess.deviceId = discovered[idx].deviceId;
                     sess.deviceName = discovered[idx].name;
                     sess.deviceFirmware = deviceFirmwareLabel(discovered[idx]);
+                    sess.usingRememberedHost.store(false);
                     std::string err;
                     if (!sess.start(err)) {
                         logLine("启动失败: " + err);
@@ -4638,6 +4684,7 @@ int main(int argc, char** argv) {
                         if (!sess.deviceId.empty()) cfg.lastDeviceId = sess.deviceId;
                         if (!sess.deviceName.empty()) cfg.lastDeviceName = sess.deviceName;
                         saveConfig(cfgPath, cfg);
+                        sess.directHostInvalidated.store(false);
                     }
                     return;
                 }
@@ -4903,6 +4950,7 @@ int main(int argc, char** argv) {
                             sess.deviceId = discovered[idx].deviceId;
                             sess.deviceName = discovered[idx].name;
                             sess.deviceFirmware = deviceFirmwareLabel(discovered[idx]);
+                            sess.usingRememberedHost.store(false);
                             std::string err;
                             if (!sess.start(err)) {
                                 logLine("启动失败: " + err);
@@ -4914,6 +4962,7 @@ int main(int argc, char** argv) {
                                 if (!sess.deviceId.empty()) cfg.lastDeviceId = sess.deviceId;
                                 if (!sess.deviceName.empty()) cfg.lastDeviceName = sess.deviceName;
                                 saveConfig(cfgPath, cfg);
+                                sess.directHostInvalidated.store(false);
                             }
                         });
                         break;
@@ -5273,13 +5322,19 @@ int main(int argc, char** argv) {
         if (sess.running.load()) sess.pump();
         // 失败回调可能来自本次 pump，也可能来自菜单模态期间的心跳。
         // 在进入重连退避前立刻收尾，避免默认设备长时间停在虚拟声卡。
-        if (sess.needsCleanup.exchange(false)) {
-            sess.teardown();
+        if (sess.consumeCleanup()) {
             // 从失败时刻重新计退避，本机音频先完整恢复一个退避周期。
             lastCheck = std::chrono::steady_clock::now();
         }
 
         auto now = std::chrono::steady_clock::now();
+        // 模态心跳可能已经消费过 cleanup；主循环看到时间戳后同样重置退避。
+        static long long seenFailureMs = 0;
+        const long long failureMs = sess.lastFailureMs.load();
+        if (failureMs != seenFailureMs) {
+            seenFailureMs = failureMs;
+            lastCheck = now;
+        }
 
         // 连上了就把退避复位回最短档。
         //

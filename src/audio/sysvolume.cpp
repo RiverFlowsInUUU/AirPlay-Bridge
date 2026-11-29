@@ -13,6 +13,7 @@
 #include <endpointvolume.h>
 #include <functiondiscoverykeys_devpkey.h>
 
+#include <array>
 #include <cstdio>
 #include <vector>
 
@@ -194,6 +195,20 @@ std::string defaultRenderEndpointId() {
     return out;
 }
 
+// 切换前快照三个角色的默认端点，失败时才能把半完成的事务恢复干净。
+std::wstring defaultRenderEndpointIdForRole(ERole role) {
+    ComPtr<IMMDeviceEnumerator> en;
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+                                IID_PPV_ARGS(&en)))) return {};
+    ComPtr<IMMDevice> dev;
+    if (FAILED(en->GetDefaultAudioEndpoint(eRender, role, &dev))) return {};
+    LPWSTR id = nullptr;
+    if (FAILED(dev->GetId(&id)) || !id) return {};
+    std::wstring out(id);
+    CoTaskMemFree(id);
+    return out;
+}
+
 // ★ 按**端点 id**静音/取消静音 —— 静音时记下 id、恢复时按 id 找回。
 //
 //   setSystemMuted 系列操作的都是「取的那一刻的默认端点」：会话中途
@@ -307,7 +322,9 @@ std::vector<std::string> listRenderDevices() {
     return out;
 }
 
-bool setDefaultRenderDevice(const std::string& nameSubstring) {
+bool setDefaultRenderDevice(const std::string& nameSubstring,
+                            bool* rollbackFailed) {
+    if (rollbackFailed) *rollbackFailed = false;
     if (nameSubstring.empty()) return false;
 
     ComPtr<IMMDeviceEnumerator> en;
@@ -363,26 +380,49 @@ bool setDefaultRenderDevice(const std::string& nameSubstring) {
     if (targetId.empty()) return false;
 
     // 按 nameSubstring 找到目标设备后，用 IPolicyConfig 系列接口把它设成默认。
-    //
-    // 关键点（Win11 实际行为）：
-    //   1. CLSID 必须和配套 IID 一起用。新版 CLSID {294935ce-...} 只暴露
-    //      IPolicyConfigVista (568b9108)，用旧的 IID f8679f50 去 QueryInterface
-    //      会拿到 REGDB_E_IIDNOTREG，CoCreateInstance 直接失败。
-    //   2. 新版接口的 vtable 没有 ResetDeviceFormat，方法顺序不能照抄旧版。
-    //   3. eConsole 一旦成功，系统通常会把 eMultimedia 一起带过去，但
-    //      eCommunications 是独立的，必须单独设。
-    // 因此三个角色都调一遍，最后统一用 GetDefaultAudioEndpoint 复核结果。
+    // 三个角色必须当事务处理：切换前保存原端点，任一复核失败都恢复，
+    // 否则 eMultimedia/eCommunications 可能已经切走而 eConsole 失败，
+    // 调用方却以为“完全没切”，本机输出会留在无人采集的虚拟端点。
+    std::array<std::wstring, 3> original{};
+    std::array<bool, 3> canSet{};
+    for (int role = 0; role <= 2; ++role) {
+        original[role] = defaultRenderEndpointIdForRole(static_cast<ERole>(role));
+        canSet[role] = !original[role].empty();
+    }
+    if (!canSet[0]) return false;   // eConsole 无快照就不动手，避免半事务
+
+    auto restoreRole = [&](int role) {
+        if (!canSet[role]) return true;   // 没有快照的角色从未被本事务修改
+        const ERole r = static_cast<ERole>(role);
+        for (int attempt = 0; attempt < 5; ++attempt) {
+            if (callSetDefaultEndpoint(original[role].c_str(), r) &&
+                isRoleDefault(original[role], r)) {
+                return true;
+            }
+            Sleep(50);
+        }
+        return false;
+    };
+    auto restoreAll = [&]() {
+        bool all = restoreRole(0);
+        all = restoreRole(1) && all;
+        all = restoreRole(2) && all;
+        if (rollbackFailed) *rollbackFailed = !all;
+    };
+
     bool anyOk = false;
     for (int role = 0; role <= 2; ++role) {
+        if (!canSet[role]) continue;
         const ERole r = static_cast<ERole>(role);
-        int tries = 0;
         for (int attempt = 0; attempt < 3; ++attempt) {
-            if (callSetDefaultEndpoint(targetId.c_str(), r)) { ++tries; break; }
+            if (callSetDefaultEndpoint(targetId.c_str(), r)) { anyOk = true; break; }
             Sleep(80);
         }
-        if (tries > 0) anyOk = true;
     }
-    if (!anyOk) return false;
+    if (!anyOk) {
+        restoreAll();
+        return false;
+    }
 
     // 复核：用独立 enumerator 读回来，确认真的切过去了。
     // 有些驱动/USB 声卡切换是异步的，给一点时间。
@@ -398,7 +438,8 @@ bool setDefaultRenderDevice(const std::string& nameSubstring) {
         // 前几次可能只是异步还没生效，继续等；最后一次就别等了。
         if (i < 9) Sleep(50);
     }
-    // eConsole 一直没切过去 —— 如实返回失败，让调用方保留恢复标记。
+    // eConsole 一直没切过去：恢复快照；若恢复也失败，明确告知调用方保留标记。
+    restoreAll();
     return false;
 }
 

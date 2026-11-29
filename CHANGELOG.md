@@ -3,6 +3,28 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.61] - 2026-11-29
+
+**中文**
+
+### 修复
+
+- 快速启动或停止音频采集时，不再卡住采集线程。
+- 默认播放设备切换失败时自动恢复原设备，避免本机扬声器无声。
+- 握手成功后不再迟到切换采集源，避免已连接但没有声音。
+- 接收端更换 IP 地址后自动重新扫描，无需手工选择设备。
+- 菜单或弹窗期间掉线时，立即恢复本机音频输出。
+
+**English**
+
+### Fixed
+
+- Starting or stopping audio capture rapidly no longer deadlocks the capture thread.
+- Failed default-device switches now restore the original devices, preventing silent PC output.
+- A successful handshake no longer switches the capture source late, preventing connected-but-silent sessions.
+- Receiver IP changes now trigger automatic rescanning instead of requiring manual device selection.
+- PC audio output is restored immediately when a connection drops while a menu or dialog is open.
+
 ## [1.5.60] - 2026-11-28
 
 **中文**

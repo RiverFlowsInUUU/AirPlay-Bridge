@@ -76,6 +76,13 @@ sed -n '/kXxxLevels\[\]/,/};/p' src/app/airplay_bridge.cpp
 （要求开关打开**且**时长 > 0）。滑块拖到底、菜单里的「关闭」项，
 两个入口共用这一个判据。
 
+### run/stop 的 guard 与 store 必须原子
+
+`if (running || stopRequested) return; running = true;` 看似有保护，但 stop
+恰好落在两行之间时会把停止意图覆盖，worker 和 run 主循环继续运行，
+`producer.join()` 永久等待。现在用单一 `RunGate` CAS：Idle 才能转 Running，
+stop 一律转 StopRequested，重新 open 才 reset。
+
 ### 不要给引擎的类加成员变量
 
 试过两次，导致堆损坏崩溃。加 `latencyMs_` 没事 —— 具体触发条件未查明，
@@ -106,6 +113,13 @@ sed -n '/kXxxLevels\[\]/,/};/p' src/app/airplay_bridge.cpp
 | 没有这一项 | **什么都不做** —— 用户没开过（或主动关了），不该替他打开 |
 | 指向另一个**存在**的文件 | **不抢** —— 那是另一个版本在用 |
 | 指向的文件已不存在 | **自动修正** —— 明确是死路径，且用户当初开过 |
+
+### 异步 start 返回 true 不等于握手成功
+
+历史 IP 直连的 `Session::start()` 只表示本地异步任务已接受；TCP/握手结果
+随后才通过 `launched(false)` 返回。若把 start 的 true 当直连成功，设备换
+DHCP 地址后会永远重试旧 IP，扫描回退不可达。现在直连握手失败会标记历史
+地址失效，下一轮强制走发现流程。
 
 ### 两份副本互相顶
 

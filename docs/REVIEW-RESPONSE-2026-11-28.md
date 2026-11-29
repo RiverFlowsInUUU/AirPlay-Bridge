@@ -1,9 +1,19 @@
-# 外部审查整改报告（2026-11-28，v1.5.60）
+# 外部审查整改报告（2026-11-28 起，最新 v1.5.61）
 
 ## 范围
 
 外部审查报告 19 条发现 + 6 条性能优化 + 5 条测试缺口，逐条核对后：
 11 条成立、5 条部分成立、3 条误报。本报告记录实际改动与验证结果。
+
+## v1.5.61 持续循环第一轮
+
+| 问题 | 复核结论 | 整改 |
+|---|---|---|
+| WASAPI run/stop guard 与 store 之间有竞态 | 成立；stop 插入后 run 可重新置 Running，join 永久等待 | 新增 `RunGate` 原子状态机与 4000+ 次并发断言测试 |
+| 默认设备三角色部分成功但复核失败 | 成立；调用方把半切换当成“完全没切” | 切换前保存三角色端点 ID，失败恢复；恢复失败由接管方保留标记 |
+| 握手成功后迟到接管 | 成立；系统音频切走但 capture 仍绑旧端点 | 移除 `launched(true)` 的迟到接管，只允许采集绑定前切换 |
+| 旧 IP 直连异步失败后扫描回退不可达 | 成立；`start()` 返回 true 只表示异步任务已接受 | 直连握手失败标记历史地址失效，下一轮强制发现 |
+| 模态心跳期间不消费失败收尾 | 成立；默认路由要等弹窗关闭才恢复 | 主循环与模态心跳共用 `consumeCleanup()`，并记录失败时间重置退避 |
 
 ## v1.5.60 二次复核与整改
 
@@ -55,15 +65,15 @@
 ## 验证
 
 - 构建：MSVC 19.51 / VS 2026 BuildTools，Release 全目标编译通过，只有既有 `fopen/getenv` 弃用警告。
-- 提交前独立复核：发现并修正滑块 `WM_QUIT` 残留、防火墙 Unknown 误删两个阻塞项，二次复核确认闭环。
-- CTest：可写 `%TEMP%` 下 7/7 通过；`oneshot_args` 10/10 通过。默认短路径 `%TEMP%` 会让 `config_store` 的 `MoveFileExW` 返回 err=5，属本机环境问题，测试文件与实现均未改动。
+- 第一轮独立复核：finder 与 reviewer 一致确认 5 条问题；修复后 CTest 8/8，`run_gate` 4000+ 次并发断言通过，reviewer 最终确认“可发版”。
+- CTest：可写 `%TEMP%` 下 8/8 通过；`oneshot_args` 10/10 通过。默认短路径 `%TEMP%` 会让 `config_store` 的 `MoveFileExW` 返回 err=5，属本机环境问题，测试文件与实现均未改动。
 - 上游协议测试：`raop_core_tests`、`raop_loop_tests` 两套全部通过。
 - `check_docs.py`：仓库外 CWD 运行 27/27 全绿；三份 workflow YAML 解析通过。
 - 补丁 marker：5 行全部能在 `patches/upstream-airplay2-sender-cpp.patch` 中匹配；子模块补丁干净应用、覆盖 4 个文件。
 - ASan 配置：`AIRPLAY_BRIDGE_ASAN=ON` 时 `CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL`。
-- 产物版本：FileVersion/ProductVersion 均为 1.5.60。
+- 产物版本：FileVersion/ProductVersion 均为 1.5.61。
 - 运行冒烟：`--audio-devices` 与 `--list` 正常；扫描到 HomePod，当前默认输出为 Realtek，配置中无未恢复的接管标记。120 秒长连未完成：Harness 的进程包装未稳定返回，未把它记作通过。
 
 ## 交付边界
 
-- 本报告随 v1.5.60 代码提交；tag 推送后由 `release.yml` 构建安装包并发布。
+- 本报告随 v1.5.61 代码提交；tag 推送后由 `release.yml` 构建安装包并发布。
