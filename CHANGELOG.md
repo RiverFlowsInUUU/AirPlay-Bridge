@@ -3,6 +3,20 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.71] - 2026-11-29
+
+**中文**
+
+### 修复
+
+- mDNS 记录缓存增加全局 owner 与 TXT 字节上限，异常多包应答不再持续撑大内存；合法 AirPlay 实例仍优先保留缓存空间。
+
+**English**
+
+### Fixed
+
+- mDNS record caches now have global owner and TXT-byte limits, preventing abnormal multi-packet responses from growing memory indefinitely while preserving cache space for valid AirPlay instances.
+
 ## [1.5.70] - 2026-11-29
 
 **中文**

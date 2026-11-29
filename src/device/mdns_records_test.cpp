@@ -203,6 +203,71 @@ int main() {
               "后到 SRV 覆盖端口，TXT 同 key 覆盖且分段合并");
     }
 
+    {
+        MdnsAirPlayRecords r;
+        for (int i = 0; i < 128; ++i)
+            r.addSrv("X" + std::to_string(i) + "._tcp.local", 7000);
+        r.addPtr("_airplay._tcp.local", "Late._airplay._tcp.local");
+        r.addSrv("Late._airplay._tcp.local", 7000);
+        r.addTxt("Late._airplay._tcp.local", txt({"deviceid=LATE"}));
+        check(r.ready(), "全局 owner 上限时 AirPlay PTR 挤掉无关候选并保持可用");
+
+        MdnsAirPlayRecords reserved;
+        reserved.addPtr("_airplay._tcp.local", "Known._airplay._tcp.local");
+        for (int i = 0; i < 127; ++i)
+            reserved.addSrv("Y" + std::to_string(i) + "._tcp.local", 7000);
+        reserved.addSrv("Known._airplay._tcp.local", 7000);
+        reserved.addTxt("Known._airplay._tcp.local", txt({"deviceid=KNOWN"}));
+        check(reserved.ready(), "已接受 PTR 的实例在上限处仍可缓存 SRV/TXT");
+
+        MdnsAirPlayRecords stress;
+        for (int i = 0; i < 10000; ++i)
+            stress.addSrv("Junk" + std::to_string(i) + "._tcp.local", 7000);
+        stress.addPtr("_airplay._tcp.local", "Legit._airplay._tcp.local");
+        stress.addSrv("Legit._airplay._tcp.local", 7000);
+        stress.addTxt("Legit._airplay._tcp.local", txt({"deviceid=LEGIT"}));
+        check(stress.ready() && stress.txtValue("deviceid") == "LEGIT",
+              "大量无关 owner 后合法 AirPlay 实例仍可用");
+    }
+    {
+        MdnsAirPlayRecords early;
+        for (int i = 0; i < 127; ++i)
+            early.addSrv("Z" + std::to_string(i) + "._tcp.local", 7000);
+        const std::string candidate = "Early._airplay._tcp.local";
+        early.addSrv(candidate, 7000);
+        early.addTxt(candidate, txt({"deviceid=EARLY"}));
+        early.addPtr("_airplay._tcp.local", "New._airplay._tcp.local");
+        early.addPtr("_airplay._tcp.local", candidate);
+        check(early.ready() && early.instance() == candidate,
+              "早期合法 AirPlay 候选不会被后续 PTR 淘汰");
+    }
+    {
+        MdnsAirPlayRecords full;
+        for (int i = 0; i < 128; ++i)
+            full.addSrv("Q" + std::to_string(i) + "._tcp.local", 7000);
+        const std::string candidate = "LateCandidate._airplay._tcp.local";
+        full.addSrv(candidate, 7000);
+        full.addTxt(candidate, txt({"deviceid=LATE"}));
+        full.addPtr("_airplay._tcp.local", candidate);
+        check(full.ready() && full.ownerCount() == 128,
+              "无关 owner 占满后合法 SRV/TXT 仍先淘汰无关记录再缓存");
+    }
+    {
+        MdnsAirPlayRecords r;
+        for (int i = 0; i < 8; ++i)
+            r.addTxt("U" + std::to_string(i) + "._tcp.local",
+                     std::vector<uint8_t>(8000, uint8_t('x')));
+        check(r.txtBytes() == 64000, "无关 TXT 填入全局普通预算");
+        r.addTxt("Overflow._tcp.local", std::vector<uint8_t>(8000, uint8_t('x')));
+        check(r.txtBytes() == 64000 && r.ownerCount() == 8,
+              "普通 TXT 越界不插 owner/半份记录");
+        const std::string inst = "Legit._airplay._tcp.local";
+        r.addPtr("_airplay._tcp.local", inst);
+        r.addSrv(inst, 7000);
+        r.addTxt(inst, txt({"deviceid=LEGIT"}));
+        check(r.ready(), "无关 TXT 占满普通预算后合法 AirPlay TXT 仍可用");
+    }
+
     std::puts("\n8. 响应头 ID/QR/question 校验");
     {
         const auto valid = response(0, 0x8000, 1, "_airplay._tcp.local");

@@ -94,21 +94,39 @@ public:
         for (const auto& existing : instances_)
             if (lower(existing) == key) return;
         if (instances_.size() >= kMaxInstances) return;
+        if (cachedOwners_.find(key) == cachedOwners_.end() &&
+            cachedOwners_.size() >= kMaxCachedOwners) {
+            evictCandidateOwner();   // AirPlay PTR 优先挤掉无关候选 owner
+        }
+        if (cachedOwners_.find(key) == cachedOwners_.end() &&
+            cachedOwners_.size() >= kMaxCachedOwners) return;
+        cachedOwners_.insert(key);   // 已接受 PTR 的实例优先保留 SRV/TXT 缓存槽
+        instanceOwners_.insert(key);
         instances_.push_back(target);
         airPlay2_ = true;
         refresh();
     }
 
     void addSrv(const std::string& owner, uint16_t port) {
-        srvByOwner_[lower(owner)] = port;
+        const std::string key = lower(owner);
+        if (!admitOwner(key)) return;
+        srvByOwner_[key] = port;
         refresh();
     }
 
     void addTxt(const std::string& owner, const std::vector<uint8_t>& txt) {
         const std::string key = lower(owner);
-        auto& used = txtBytesByOwner_[key];
-        if (used + txt.size() > kMaxTxtBytesPerOwner) return;
-        used += txt.size();
+        const auto usedIt = txtBytesByOwner_.find(key);
+        const size_t used = usedIt == txtBytesByOwner_.end() ? 0 : usedIt->second;
+        const bool airPlayOwner = isAirPlayOwner(key);
+        const size_t usedTotal = airPlayOwner ? totalAirPlayTxtBytes_ : totalTxtBytes_;
+        const size_t totalLimit = airPlayOwner ? kMaxAirPlayTxtBytes : kMaxTotalTxtBytes;
+        if (txt.size() > kMaxTxtBytesPerOwner - used ||
+            txt.size() > totalLimit - usedTotal) return;
+        if (!admitOwner(key)) return;
+        txtBytesByOwner_[key] = used + txt.size();
+        if (airPlayOwner) totalAirPlayTxtBytes_ += txt.size();
+        else totalTxtBytes_ += txt.size();
         txtOwners_.insert(key);
         auto& values = txtByOwner_[key];
         size_t i = 0;
@@ -130,6 +148,8 @@ public:
     bool ready() const { return hasInstance() && hasSrv_ && hasTxt_; }
     bool verified() const { return ready() && !txtValue("deviceid").empty(); }
     bool isAirPlay2() const { return airPlay2_; }
+    size_t ownerCount() const { return cachedOwners_.size(); }
+    size_t txtBytes() const { return totalTxtBytes_ + totalAirPlayTxtBytes_; }
     const std::string& instance() const { return instance_; }
     uint16_t port() const { return port_; }
     std::string txtValue(const std::string& key) const {
@@ -142,6 +162,34 @@ private:
         std::transform(s.begin(), s.end(), s.begin(),
                        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         return s;
+    }
+
+    static bool isAirPlayOwner(const std::string& key) {
+        return key.ends_with("._airplay._tcp.local");
+    }
+
+    bool admitOwner(const std::string& key) {
+        if (cachedOwners_.find(key) != cachedOwners_.end()) return true;
+        if (cachedOwners_.size() >= kMaxCachedOwners && isAirPlayOwner(key))
+            evictCandidateOwner();   // 合法 AirPlay 候选也优先挤掉无关 owner
+        if (cachedOwners_.size() >= kMaxCachedOwners) return false;
+        cachedOwners_.insert(key);
+        return true;
+    }
+
+    void evictCandidateOwner() {
+        for (auto it = cachedOwners_.begin(); it != cachedOwners_.end(); ++it) {
+            if (instanceOwners_.find(*it) != instanceOwners_.end() || isAirPlayOwner(*it)) continue;
+            const std::string key = *it;
+            const auto bytes = txtBytesByOwner_.find(key);
+            if (bytes != txtBytesByOwner_.end()) totalTxtBytes_ -= bytes->second;
+            txtBytesByOwner_.erase(key);
+            txtByOwner_.erase(key);
+            txtOwners_.erase(key);
+            srvByOwner_.erase(key);
+            cachedOwners_.erase(it);
+            return;
+        }
     }
 
     void refresh() {
@@ -190,8 +238,15 @@ private:
     }
 
     static constexpr size_t kMaxInstances = 32;
+    static constexpr size_t kMaxCachedOwners = 128;
     static constexpr size_t kMaxTxtBytesPerOwner = 8192;
+    static constexpr size_t kMaxTotalTxtBytes = 65536;
+    static constexpr size_t kMaxAirPlayTxtBytes = 262144;
     bool preferIdentity_ = false;
+    std::set<std::string> cachedOwners_;
+    std::set<std::string> instanceOwners_;
+    size_t totalTxtBytes_ = 0;
+    size_t totalAirPlayTxtBytes_ = 0;
     std::map<std::string, size_t> txtBytesByOwner_;
     std::vector<std::string> instances_;
     std::string instance_;
