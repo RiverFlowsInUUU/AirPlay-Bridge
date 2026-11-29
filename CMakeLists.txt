@@ -42,7 +42,7 @@ endif()
 # 2026-10-24：同一个 PROJECT_VERSION 现在还喂给 exe 的 VERSIONINFO 资源
 # （见 src/icons/bridge.rc），资源管理器「属性 → 详细信息」才不空白。
 # 仍是单一来源 —— 资源文件里不另存一份版本号。
-project(airplay_bridge VERSION 1.5.65 LANGUAGES CXX)
+project(airplay_bridge VERSION 1.5.66 LANGUAGES CXX)
 
 if(AIRPLAY_BRIDGE_ASAN)
     add_compile_options(/fsanitize=address /Zi)
@@ -254,3 +254,11 @@ if(MSVC)
     target_compile_options(drain_gate_test PRIVATE /W3 /utf-8)
 endif()
 add_test(NAME drain_gate COMMAND drain_gate_test)
+
+# 模态快速回滚/主循环完整收尾状态机。
+add_executable(cleanup_state_test src/app/cleanup_state_test.cpp)
+target_include_directories(cleanup_state_test PRIVATE src/app)
+if(MSVC)
+    target_compile_options(cleanup_state_test PRIVATE /W3 /utf-8)
+endif()
+add_test(NAME cleanup_state COMMAND cleanup_state_test)

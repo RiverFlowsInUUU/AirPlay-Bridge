@@ -3,6 +3,24 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.66] - 2026-11-29
+
+**中文**
+
+### 修复
+
+- 菜单和弹窗的心跳不再执行完整会话拆除，避免界面长时间无响应。
+- 连接失败时先做一次快速默认设备回滚，完整清理与复核回到主循环执行。
+- 重复失败回调不会反复触发快速回滚或重置退避状态。
+
+**English**
+
+### Fixed
+
+- Menu and dialog heartbeats no longer perform full session teardown, preventing long UI stalls.
+- Connection failures now get one quick default-device rollback, with full cleanup and verification deferred to the main loop.
+- Repeated failure callbacks no longer retrigger quick rollback or reset backoff state.
+
 ## [1.5.65] - 2026-11-29
 
 **中文**

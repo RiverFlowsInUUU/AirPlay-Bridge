@@ -103,6 +103,12 @@ window token，`lastLoudMs` 与代际确认在同一 mutex 内提交。mute disc
 会让部分应用继续走虚拟端点且不再重试。现在切换前持久化三角色 ID/mask，
 恢复时逐角色复核；旧名字配置只处理当前仍为虚拟设备的角色，物理角色不动。
 
+### 模态心跳里不做完整 teardown
+
+`WM_TIMER` 里同步 stop/join、三角色重试和 `FlushFileBuffers` 会冻结菜单/
+弹窗并触发看门狗。模态心跳只允许一次快速回滚；完整拆除和清标记必须回到
+主循环。快速成功不写盘，主循环会重新逐角色复核，避免模态期间设备被改。
+
 ### 端点不存在与查询失败必须分开
 
 `GetDevice/GetDefaultAudioEndpoint` 的 `E_NOTFOUND` 才能说明端点真的消失；
@@ -360,8 +366,9 @@ VERDICT=TIMER-ALIVE-IN-MODAL
 原来只清 `running` / `wantReconnect`，要等重连退避到期才 `teardown()`；
 接收端不可用时会反复把本机声音送进没有在推流的虚拟端点。
 
-现在所有失败路径都置 `needsCleanup`：同步失败在 `start()` 内立即拆，
-异步失败在 pump 返回后立即拆，并从失败时刻重新计退避。
+现在所有失败路径都请求 `CleanupState`：同步失败在 `start()` 内立即完整拆；
+异步失败在主循环 pump 返回后完整拆；模态心跳只做一次快速回滚，完整
+teardown 回主循环执行，并从失败时刻重新计退避。
 **接管状态和采集/发送生命周期必须一起收尾，不能只清 UI 状态。**
 
 ### 我们自己弹的提示音会混进转发的音频流

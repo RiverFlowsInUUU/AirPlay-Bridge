@@ -27,6 +27,7 @@
 #include "capture_health.h"
 #include "tooltip_text.h"
 #include "peak_window.h"
+#include "cleanup_state.h"
 #include "oneshot_args.h"
 #include "capture_watchdog.h"
 #include "wasapi_capture.h"
@@ -2404,7 +2405,7 @@ bool looksLikeVirtualSink(const std::string& name) {
 
 // 旧配置只有 eConsole 名字时，保守恢复：只处理当前仍为虚拟设备的角色，
 // 原本不同的物理角色不动；名字歧义或查询失败都保留标记。
-bool restoreLegacyDefaultRenderRoles(const std::string& originalName) {
+bool restoreLegacyDefaultRenderRoles(const std::string& originalName, bool fast = false) {
     std::string targetId;
     if (!resolveDefaultRenderDeviceId(originalName, targetId)) return false;
     RenderRoleSnapshot subset;
@@ -2420,7 +2421,8 @@ bool restoreLegacyDefaultRenderRoles(const std::string& originalName) {
         else subset.communicationsId = targetId;
         subset.mask |= 1u << role;
     }
-    return subset.mask == 0 || restoreDefaultRenderRoles(subset);
+    return subset.mask == 0 ||
+           restoreDefaultRenderRoles(subset, fast ? 1 : 5, fast ? 0 : 50);
 }
 
 // 菜单里显示的设备项：名字 + 局域网 IP。
@@ -2519,7 +2521,7 @@ struct Session {
     std::atomic<bool> running{false};
     // 连接/采集失败后必须尽快拆掉接管、采集和发送线程。
     // 主循环在 pump 返回后消费；同步失败则在 start() 内直接 teardown。
-    std::atomic<bool> needsCleanup{false};
+    CleanupState cleanupState;
     // 直连旧 IP 的异步握手失败后，下一轮必须走设备发现，不能永远重试旧地址。
     std::atomic<bool> directHostInvalidated{false};
     std::atomic<bool> usingRememberedHost{false};
@@ -2598,13 +2600,17 @@ struct Session {
         return wcfg;
     }
 
+    void requestCleanup() {
+        if (cleanupState.request()) lastFailureMs.store(steadyNowMs());
+    }
+
     bool start(std::string& err, bool skipResolve = false) {
         (void)skipResolve;   // 扫描发生在调用方（tryConnect），这里只记录意图
         // 上一轮异步失败可能还没等到主循环收尾。先清干净，避免把接管、
         // 采集线程或失败标志带进新会话。teardown 会清 host 以触发下次 probe，
         // 但本次 start 仍要使用调用方刚刚选定的目标，所以先保存再恢复。
         const std::string hostBeforeCleanup = host;
-        if (needsCleanup.exchange(false)) {
+        if (cleanupState.consumeFull()) {
             teardown();
             if (host.empty()) host = hostBeforeCleanup;
         }
@@ -2781,7 +2787,7 @@ struct Session {
                 //   主循环就把一个 Idle 状态的会话当成在跑（P2-2）。
                 launchSyncFailed.store(true);
                 wantReconnect.store(true);
-                needsCleanup.store(true);
+                requestCleanup();
                 if (usingRememberedHost.load() && !directHostInvalidated.exchange(true)) {
                     logLine("历史地址直连失败，下一轮改为扫描局域网重新定位设备");
                 }
@@ -2792,7 +2798,7 @@ struct Session {
             if (onConnected) onConnected(false);
             if (onStatus) onStatus(i18n::tr("连接断开"));
             wantReconnect.store(true);
-            needsCleanup.store(true);
+            requestCleanup();
             if (!wasConnected && usingRememberedHost.load() &&
                 !directHostInvalidated.exchange(true)) {
                 logLine("历史地址直连失败，下一轮改为扫描局域网重新定位设备");
@@ -3016,7 +3022,7 @@ struct Session {
                 }
                 running.store(false);
                 wantReconnect.store(true);
-                needsCleanup.store(true);
+                requestCleanup();
                 return;
             }
         }
@@ -3046,13 +3052,19 @@ struct Session {
         }
     }
 
-    // 失败收尾统一入口：必须等 sender 回调栈返回后再 teardown，
-    // 主循环和模态心跳都调用它，避免弹窗期间本机输出长时间停在虚拟声卡。
+    // 主循环完整收尾：必须等 sender 回调栈返回后再 teardown。
     bool consumeCleanup() {
-        if (!needsCleanup.exchange(false)) return false;
+        if (!cleanupState.consumeFull()) return false;
         lastFailureMs.store(steadyNowMs());
         teardown();
         return true;
+    }
+
+    // 模态心跳只做一次快速回滚，不拆采集/发送线程、不刷盘。
+    // 成功或失败都保留 pending，回主循环后再完整 teardown/复核。
+    void consumeQuickCleanup() {
+        if (!cleanupState.tryQuick()) return;
+        rollbackTakeover(true);
     }
 
     // 非阻塞版本，给「菜单打开期间的心跳」用。
@@ -3064,12 +3076,12 @@ struct Session {
     // 一旦连接失败（sender 空转没有近 deadline），每次就阻塞满 50ms。
     void pumpNonBlocking() {
         if (!sender) {
-            consumeCleanup();
+            consumeQuickCleanup();
             return;
         }
         setPhase(PHASE_NET_PUMP);
         loop->pump(*sender, std::chrono::milliseconds(0));
-        consumeCleanup();
+        consumeQuickCleanup();
     }
 
     // 把系统默认播放设备切到虚拟声卡（接管），让声音进 CABLE、由我们采集。
@@ -3177,16 +3189,20 @@ struct Session {
     //
     // 这里比 stop() 里那段更保守：只有恢复**成功**才清标记 ——
     // 与 DECISIONS 的「恢复失败要保留重试依据」一致（P2-3 同类）。
-    void rollbackTakeover() {
+    bool rollbackTakeover(bool fast = false) {
         RenderRoleSnapshot roles = savedRenderRoles;
         std::string originalName = savedRenderDevice;
         const bool haveMemorySnapshot = (roles.mask & 1) && !roles.consoleId.empty();
+        if (!haveMemorySnapshot && savedRenderDevice.empty() && cfg &&
+            !hasPreCaptureRecovery(*cfg)) {
+            return true;   // 克隆模式没有接管，模态快速路径无需读盘
+        }
 
         if (!haveMemorySnapshot) {
             // 内存没有完整快照：从落盘配置构造，兼容强杀恢复。
-            if (!cfg || cfgPath.empty()) return;
+            if (!cfg || cfgPath.empty()) return false;
             BridgeConfig tmp;
-            if (!loadConfig(cfgPath, tmp)) return;
+            if (!loadConfig(cfgPath, tmp)) return false;
             originalName = tmp.preCaptureDevice;
             roles.consoleId = tmp.preCaptureConsoleId;
             roles.multimediaId = tmp.preCaptureMultimediaId;
@@ -3195,23 +3211,29 @@ struct Session {
         }
 
         const bool haveSnapshot = (roles.mask & 1) && !roles.consoleId.empty();
+        if (!haveSnapshot && originalName.empty()) return true;   // 没有接管，无需回滚
         bool restored = false;
         if (haveSnapshot) {
-            restored = restoreDefaultRenderRoles(roles);
+            restored = restoreDefaultRenderRoles(roles, fast ? 1 : 5, fast ? 0 : 50);
         } else if (!originalName.empty()) {
             // 旧配置只有名字：只恢复当前仍为虚拟设备的角色，物理角色不动。
-            restored = restoreLegacyDefaultRenderRoles(originalName);
+            restored = restoreLegacyDefaultRenderRoles(originalName, fast);
         }
 
         if (!restored) {
             logLine("回滚接管失败：有角色未恢复，保留完整标记供下次启动重试");
-            return;
+            return false;
         }
 
         savedRenderRoles = {};
         savedRenderDevice.clear();
         g_takeoverActive.store(false);
         g_preCaptureRecoveryPending.store(false);
+        if (fast) {
+            // 不写盘：保留配置标记，主循环完整 teardown 会再复核并清标记。
+            logLine("模态快速回滚成功，完整收尾待主循环执行");
+            return true;
+        }
         if (cfg && !cfgPath.empty()) {
             BridgeConfig tmp;
             if (loadConfig(cfgPath, tmp)) {
@@ -3220,6 +3242,7 @@ struct Session {
             }
         }
         logLine("接管回滚成功，三角色恢复标记已清除");
+        return true;
     }
 
     void stop() {
@@ -3253,7 +3276,7 @@ struct Session {
     }
 
     void teardown() {
-        needsCleanup.store(false);
+        cleanupState.reset();
         stop();
         // ★ 必须清待机状态 —— 否则 standbyThread 仍是 joinable，
         //   Session 析构时 C++ 运行库会**确定性地**调 std::terminate。
@@ -3285,6 +3308,7 @@ struct Session {
         // 下一次 remembered-host 直连必须重新执行节流身份 probe，
         // 防止旧 IP 已被另一台 AirPlay 设备占用时静默连错设备。
         host.clear();
+        cleanupState.reset();   // 清掉 stop/join 期间失败回调可能重新置入的 pending
     }
 
     // 进入待机：静音够久了，把整个会话拆掉让接收端屏幕熄灭。
@@ -4156,7 +4180,7 @@ int main(int argc, char** argv) {
         // 反过来，菜单真卡住时这里就不跳了，看门狗照抓不误。
         g_mainTick.store(steadyNowMs());
         // 必须用非阻塞版本；即使 running 已被失败回调清掉，也要继续调用，
-        // 让 pumpNonBlocking 消费 needsCleanup，及时恢复本机默认输出。
+        // 让 pumpNonBlocking 做一次快速回滚，完整 teardown 留给主循环。
         sess.pumpNonBlocking();
     });
 

@@ -70,7 +70,8 @@ struct RenderRoleSnapshot {
 
 RenderRoleSnapshot captureDefaultRenderRoleSnapshot();
 bool defaultRenderRolesMatch(const RenderRoleSnapshot& snapshot);
-bool restoreDefaultRenderRoles(const RenderRoleSnapshot& snapshot);
+bool restoreDefaultRenderRoles(const RenderRoleSnapshot& snapshot,
+                               int attempts = 5, int retryDelayMs = 50);
 
 // 取当前默认播放设备的可读名字
 std::string getDefaultRenderDeviceName();

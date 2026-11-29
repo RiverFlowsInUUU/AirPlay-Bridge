@@ -288,8 +288,9 @@ bool defaultRenderRolesMatch(const RenderRoleSnapshot& snapshot) {
     return true;
 }
 
-bool restoreDefaultRenderRoles(const RenderRoleSnapshot& snapshot) {
-    if (!validRoleSnapshot(snapshot)) return false;
+bool restoreDefaultRenderRoles(const RenderRoleSnapshot& snapshot,
+                               int attempts, int retryDelayMs) {
+    if (!validRoleSnapshot(snapshot) || attempts <= 0) return false;
     bool all = true;
     for (int role = 0; role < 3; ++role) {
         if ((snapshot.mask & (1u << role)) == 0) continue;
@@ -299,12 +300,12 @@ bool restoreDefaultRenderRoles(const RenderRoleSnapshot& snapshot) {
         if (isRoleDefault(id, r)) continue;
         if (endpointMissing(id)) continue;   // 原端点已消失，路由状态随之作废
         bool restored = false;
-        for (int attempt = 0; attempt < 5; ++attempt) {
+        for (int attempt = 0; attempt < attempts; ++attempt) {
             if (callSetDefaultEndpoint(id.c_str(), r) && isRoleDefault(id, r)) {
                 restored = true;
                 break;
             }
-            Sleep(50);
+            if (retryDelayMs > 0 && attempt + 1 < attempts) Sleep(retryDelayMs);
         }
         if (!restored) all = false;
     }
