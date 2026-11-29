@@ -135,7 +135,8 @@ SRV/TXT 按精确实例名缓存关联；probe 还要求 deviceId 非空才算�
 `WM_TRAY_CALLBACK`，可能绕过 `menuOpen` 嵌套菜单并重入会话操作。现在
 回调派发期间独立 `callbackActive` 守卫只吞托盘点击，WM_TIMER 心跳照常。
 模态 timer/depth 必须放在 Impl 状态机：SetTimer 失败不增 depth，showMenu
-用 RAII guard 配平，destroy 先 KillTimer/reset 再销毁 HWND。
+用 RAII guard 配平，destroy 先 KillTimer/reset 再销毁 HWND。菜单、心跳、
+退出回调也必须归 Impl，不能再用进程级 static，否则多实例会互相清空。
 
 ### RTSP 待响应队列必须有共同上限
 

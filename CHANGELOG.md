@@ -3,6 +3,22 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.73] - 2026-11-29
+
+**中文**
+
+### 修复
+
+- 托盘菜单、心跳和退出回调改为每个实例独立保存，多个托盘窗口不再互相覆盖或清理回调。
+- 窗口创建失败和销毁路径会先清空本实例回调与 userdata，避免残留引用。
+
+**English**
+
+### Fixed
+
+- Tray menu, heartbeat, and quit callbacks are now stored per instance, so multiple tray windows no longer overwrite or clear each other's callbacks.
+- Creation-failure and destruction paths clear the instance's callbacks and userdata first, preventing stale references.
+
 ## [1.5.72] - 2026-11-29
 
 **中文**

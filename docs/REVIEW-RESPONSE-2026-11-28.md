@@ -1,9 +1,18 @@
-# 外部审查整改报告（2026-11-28 起，最新 v1.5.72）
+# 外部审查整改报告（2026-11-28 起，最新 v1.5.73）
 
 ## 范围
 
 外部审查报告 19 条发现 + 6 条性能优化 + 5 条测试缺口，逐条核对后：
 11 条成立、5 条部分成立、3 条误报。本报告记录实际改动与验证结果。
+
+## v1.5.73 持续循环第十三轮：托盘实例回调隔离
+
+| 问题 | 整改 |
+|---|---|
+| `g_menuPump/g_quitRequest/g_handler` 进程级共享 | 移入 `TrayIcon::Impl`，wndProc 通过 GWLP_USERDATA 的 self 路由 |
+| destroy/NIM_ADD 失败遗留回调引用 | 先清本实例回调与 userdata，再销毁 HWND；其它实例不受影响 |
+
+`g_lastNid/g_haveNid` 仍是进程级托盘图标状态，作为已知单图标实例残余保留。
 
 ## v1.5.72 持续循环第十二轮：托盘模态心跳生命周期
 
@@ -183,14 +192,15 @@ PeakWindow 排队样本与模态分步清理确认为真问题，但跨线程/�
 - 第十轮：mDNS 多实例缓存与 discovery/probe 双口径选择、实例/TXT 上限已实现；CTest 14/14，reviewer 最终确认“可提交、可发版”。
 - 第十一轮：mDNS 全局 owner/TXT 缓存上限、合法 AirPlay 候选优先准入与独立 TXT 预算已实现；CTest 14/14，reviewer 最终确认“可提交、可发版”。
 - 第十二轮：托盘 ModalPumpState、SetTimer 失败保护、showMenu RAII 与 destroy reset 已实现；CTest 15/15，reviewer 最终确认“可提交、可发版”。
+- 第十三轮：托盘 menuPump/quitRequest/handler 移入 Impl，wndProc 按 self 路由，创建失败/销毁先清回调与 userdata；CTest 15/15，reviewer 最终确认“可提交、可发版”。
 - CTest：可写 `%TEMP%` 下 15/15 通过；`oneshot_args` 10/10 通过。默认短路径 `%TEMP%` 会让 `config_store` 的 `MoveFileExW` 返回 err=5，属本机环境问题，测试文件与实现均未改动。
 - 上游协议测试：`raop_core_tests`、`raop_loop_tests` 两套全部通过。
 - `check_docs.py`：仓库外 CWD 运行 27/27 全绿；三份 workflow YAML 解析通过。
 - 补丁 marker：5 行全部能在 `patches/upstream-airplay2-sender-cpp.patch` 中匹配；子模块补丁干净应用、覆盖 4 个文件。
 - ASan 配置：`AIRPLAY_BRIDGE_ASAN=ON` 时 `CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL`。
-- 产物版本：FileVersion/ProductVersion 均为 1.5.72。
+- 产物版本：FileVersion/ProductVersion 均为 1.5.73。
 - 运行冒烟：`--audio-devices` 与 `--list` 正常；扫描到 HomePod，当前默认输出为 Realtek，配置中无未恢复的接管标记。120 秒长连未完成：Harness 的进程包装未稳定返回，未把它记作通过。
 
 ## 交付边界
 
-- 本报告随 v1.5.72 代码提交；tag 推送后由 `release.yml` 构建安装包并发布。
+- 本报告随 v1.5.73 代码提交；tag 推送后由 `release.yml` 构建安装包并发布。

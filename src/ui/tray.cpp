@@ -27,8 +27,6 @@ constexpr UINT WM_TRAY_CALLBACK = WM_APP + 1;
 // 菜单打开期间的音频心跳定时器（见 TrayIcon::setMenuPump）
 constexpr UINT_PTR kMenuPumpTimer = 0x41;
 constexpr UINT     kMenuPumpMs    = 10;
-std::function<void()> g_menuPump;
-std::function<void()> g_quitRequest;   // WM_CLOSE -> 主循环
 
 // Explorer 重启后会广播这条消息（消息号是动态的，必须运行时取）。
 // 收到它要重新 Shell_NotifyIcon(NIM_ADD)，否则托盘图标永久消失。
@@ -125,8 +123,6 @@ HICON makeDotIcon(bool connected) {
     DeleteObject(mask);
     return icon;
 }
-
-TrayEventHandler g_handler;   // 单实例，够用
 
 } // namespace
 
@@ -270,6 +266,15 @@ struct TrayIcon::Impl {
     // 期间若又有右键消息进来会再弹一层，可能把正在跑的会话拆掉。
     bool menuOpen = false;
     ModalPumpState modalPump;
+    std::function<void()> menuPump;
+    std::function<void()> quitRequest;
+    TrayEventHandler handler;
+
+    void clearCallbacks() {
+        menuPump = nullptr;
+        quitRequest = nullptr;
+        handler = nullptr;
+    }
 
     static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         Impl* self = reinterpret_cast<Impl*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
@@ -303,7 +308,7 @@ struct TrayIcon::Impl {
         // 还在跑（它只认 g_stop），进程就变成没有窗口的僵尸：
         // 托盘图标已经删了、清理也做完了，但任务管理器里还能看到它。
         if (msg == WM_CLOSE) {
-            if (g_quitRequest) g_quitRequest();
+            if (self && self->quitRequest) self->quitRequest();
             return 0;   // 不销毁窗口，退出由主循环统一收尾
         }
 
@@ -324,29 +329,29 @@ struct TrayIcon::Impl {
             return TRUE;    // 同意结束会话，但先不退出
         }
         if (msg == WM_ENDSESSION) {
-            if (wp && g_quitRequest) g_quitRequest();
+            if (wp && self && self->quitRequest) self->quitRequest();
             return 0;
         }
 
         // 菜单开着时继续驱动音频 IO，否则接收端会饿死
         if (msg == WM_TIMER && wp == kMenuPumpTimer) {
-            if (g_menuPump) g_menuPump();
+            if (self && self->menuPump) self->menuPump();
             return 0;
         }
 
         if (msg == WM_TRAY_CALLBACK) {
             if (self && self->callbackActive) return 0;   // 回调期间的新点击不重入
             UINT ev = LOWORD(lp);
-            if (g_handler && self) {
+            if (self && self->handler) {
                 self->callbackActive = true;
                 struct CallbackGuard {
                     bool& active;
                     ~CallbackGuard() { active = false; }
                 } guard{self->callbackActive};
                 switch (ev) {
-                    case WM_LBUTTONUP:   g_handler(TrayEvent::LeftClick);   break;
-                    case WM_RBUTTONUP:   g_handler(TrayEvent::RightClick);  break;
-                    case WM_LBUTTONDBLCLK: g_handler(TrayEvent::DoubleClick); break;
+                    case WM_LBUTTONUP:   self->handler(TrayEvent::LeftClick);   break;
+                    case WM_RBUTTONUP:   self->handler(TrayEvent::RightClick);  break;
+                    case WM_LBUTTONDBLCLK: self->handler(TrayEvent::DoubleClick); break;
                     default: break;
                 }
             }
@@ -422,7 +427,11 @@ bool TrayIcon::create(const std::string& tooltip) {
         if (d_->iconConnected) DestroyIcon(d_->iconConnected);
         if (d_->iconIdle)      DestroyIcon(d_->iconIdle);
         d_->iconConnected = d_->iconIdle = d_->current = nullptr;
-        if (d_->hwnd) DestroyWindow(d_->hwnd);
+        d_->clearCallbacks();
+        if (d_->hwnd) {
+            SetWindowLongPtrW(d_->hwnd, GWLP_USERDATA, 0);
+            DestroyWindow(d_->hwnd);
+        }
         d_->hwnd = nullptr;
         return false;
     }
@@ -547,11 +556,11 @@ void TrayIcon::showMenu(const std::vector<TrayMenuItem>& menu,
 }
 
 void TrayIcon::setMenuPump(std::function<void()> pump) {
-    g_menuPump = std::move(pump);
+    if (d_) d_->menuPump = std::move(pump);
 }
 
 bool TrayIcon::beginModalPump() {
-    if (!d_ || !d_->hwnd || !g_menuPump) return false;
+    if (!d_ || !d_->hwnd || !d_->menuPump) return false;
     return d_->modalPump.begin(
         [&] { return SetTimer(d_->hwnd, kMenuPumpTimer, kMenuPumpMs, nullptr) != 0; },
         [&] { KillTimer(d_->hwnd, kMenuPumpTimer); });
@@ -567,12 +576,12 @@ void TrayIcon::endModalPump() {
 }
 
 void TrayIcon::setQuitRequest(std::function<void()> cb) {
-    g_quitRequest = std::move(cb);
+    if (d_) d_->quitRequest = std::move(cb);
 }
 
 void TrayIcon::pump(const TrayEventHandler& handler) {
     if (!valid()) return;
-    g_handler = handler;
+    d_->handler = handler;
 
     // 每次只取一条消息。
     // 原来的 while 循环会把队列一次抽干 —— 用户连点几下右键时，
@@ -594,6 +603,7 @@ void TrayIcon::destroy() {
         d_->modalPump.reset([&] { KillTimer(d_->hwnd, kMenuPumpTimer); });
     else
         d_->modalPump.reset([] {});
+    d_->clearCallbacks();
     if (!d_->created) return;
 
     NOTIFYICONDATAW nid{};
@@ -617,9 +627,6 @@ void TrayIcon::destroy() {
     d_->created = false;
     d_->callbackActive = false;
     d_->tooltip.clear();
-    g_menuPump = nullptr;
-    g_quitRequest = nullptr;
-    g_handler = nullptr;
 }
 
 } // namespace fxchain
