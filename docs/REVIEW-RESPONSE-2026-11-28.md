@@ -1,9 +1,19 @@
-# 外部审查整改报告（2026-11-28 起，最新 v1.5.63）
+# 外部审查整改报告（2026-11-28 起，最新 v1.5.64）
 
 ## 范围
 
 外部审查报告 19 条发现 + 6 条性能优化 + 5 条测试缺口，逐条核对后：
 11 条成立、5 条部分成立、3 条误报。本报告记录实际改动与验证结果。
+
+## v1.5.64 持续循环第四轮 4A
+
+| 问题 | 整改 |
+|---|---|
+| 旧名字恢复把友好名读取失败当成角色不存在 | 友好名查询改三态：明确 `E_NOTFOUND` 才可跳过，名称为空/属性失败保持 Unknown 并保留标记 |
+| 原端点消失导致恢复永久失败并锁死新接管 | 逐角色检查 `GetDevice/E_NOTFOUND`，端点消失视为该角色路由状态作废；其它错误继续重试 |
+| 待机唤醒跳过身份 probe | 每次 remembered-host 直连前做有界 probe：普通 400ms、待机 150ms；deviceId 不符立即失效并扫描，超时维持直连 |
+
+PeakWindow 排队样本与模态分步清理确认为真问题，但跨线程/生命周期改动较大，留到下一轮 4B。
 
 ## v1.5.63 持续循环第三轮：关闭 K5
 
@@ -92,14 +102,15 @@
 - 第一轮独立复核：finder 与 reviewer 一致确认 5 条问题；修复后 CTest 8/8，`run_gate` 4000+ 次并发断言通过，reviewer 最终确认“可发版”。
 - 第二轮独立复核：finder 与 reviewer 一致确认 7 项小闭环；修复后 CTest 9/9，新增 `peak_window` 代际/并发测试通过，reviewer 最终确认“可提交、可发版”。
 - 第三轮 K5：三角色快照、逐角色恢复、旧名字保守迁移已实现；CTest 9/9，配置新增旧配置/mask/特殊字符/统一清理回归，reviewer 最终确认“可提交、可发版”，K5 关闭。
-- CTest：可写 `%TEMP%` 下 9/9 通过；`oneshot_args` 10/10 通过。默认短路径 `%TEMP%` 会让 `config_store` 的 `MoveFileExW` 返回 err=5，属本机环境问题，测试文件与实现均未改动。
+- 第四轮 4A：友好名三态、原端点消失终态、有界身份 probe 已实现；CTest 10/10，新增 `endpoint_status` 正反例，reviewer 最终确认“可提交、可发版”。
+- CTest：可写 `%TEMP%` 下 10/10 通过；`oneshot_args` 10/10 通过。默认短路径 `%TEMP%` 会让 `config_store` 的 `MoveFileExW` 返回 err=5，属本机环境问题，测试文件与实现均未改动。
 - 上游协议测试：`raop_core_tests`、`raop_loop_tests` 两套全部通过。
 - `check_docs.py`：仓库外 CWD 运行 27/27 全绿；三份 workflow YAML 解析通过。
 - 补丁 marker：5 行全部能在 `patches/upstream-airplay2-sender-cpp.patch` 中匹配；子模块补丁干净应用、覆盖 4 个文件。
 - ASan 配置：`AIRPLAY_BRIDGE_ASAN=ON` 时 `CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL`。
-- 产物版本：FileVersion/ProductVersion 均为 1.5.63。
+- 产物版本：FileVersion/ProductVersion 均为 1.5.64。
 - 运行冒烟：`--audio-devices` 与 `--list` 正常；扫描到 HomePod，当前默认输出为 Realtek，配置中无未恢复的接管标记。120 秒长连未完成：Harness 的进程包装未稳定返回，未把它记作通过。
 
 ## 交付边界
 
-- 本报告随 v1.5.63 代码提交；tag 推送后由 `release.yml` 构建安装包并发布。
+- 本报告随 v1.5.64 代码提交；tag 推送后由 `release.yml` 构建安装包并发布。

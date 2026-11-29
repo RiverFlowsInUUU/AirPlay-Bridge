@@ -3,6 +3,24 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.64] - 2026-11-29
+
+**中文**
+
+### 修复
+
+- 旧配置恢复时，友好名读取失败不再被误判为角色不存在，恢复标记会继续保留。
+- 原音频端点已经消失时，不再永久阻止新的虚拟声卡接管。
+- 待机唤醒和常规重连都会进行有界设备身份检查，降低旧 IP 被占用时送错音频的风险。
+
+**English**
+
+### Fixed
+
+- Legacy recovery no longer treats a failed friendly-name lookup as a missing role, so the recovery marker is retained.
+- A removed original audio endpoint no longer permanently blocks new virtual-device takeover.
+- Standby wake-up and normal reconnects perform bounded device-identity checks, reducing the risk of sending audio to a different device that reused the old IP.
+
 ## [1.5.63] - 2026-11-29
 
 **中文**

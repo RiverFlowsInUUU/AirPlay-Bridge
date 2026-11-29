@@ -42,7 +42,7 @@ endif()
 # 2026-10-24：同一个 PROJECT_VERSION 现在还喂给 exe 的 VERSIONINFO 资源
 # （见 src/icons/bridge.rc），资源管理器「属性 → 详细信息」才不空白。
 # 仍是单一来源 —— 资源文件里不另存一份版本号。
-project(airplay_bridge VERSION 1.5.63 LANGUAGES CXX)
+project(airplay_bridge VERSION 1.5.64 LANGUAGES CXX)
 
 if(AIRPLAY_BRIDGE_ASAN)
     add_compile_options(/fsanitize=address /Zi)
@@ -230,3 +230,11 @@ if(MSVC)
     target_compile_options(peak_window_test PRIVATE /W3 /utf-8)
 endif()
 add_test(NAME peak_window COMMAND peak_window_test)
+
+# Windows 音频端点“明确不存在”HRESULT 分类。
+add_executable(endpoint_status_test src/audio/endpoint_status_test.cpp)
+target_include_directories(endpoint_status_test PRIVATE src/audio)
+if(MSVC)
+    target_compile_options(endpoint_status_test PRIVATE /W3 /utf-8)
+endif()
+add_test(NAME endpoint_status COMMAND endpoint_status_test)

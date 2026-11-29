@@ -4174,39 +4174,26 @@ int main(int argc, char** argv) {
     // 返回 true 表示会话已建起来（start() 成功返回，握手结果由 pump 决定）；
     // false 表示没有可用目标或 start() 直接失败 —— 此时不弹气泡，
     // 由调用方决定后续（重连循环里反复弹气泡是骚扰）。
-    auto startWithRememberedDevice = [&](bool allowProbe) -> bool {
+    auto startWithRememberedDevice = [&](bool quickProbe) -> bool {
         if (sess.host.empty()) {
             if (cfg.lastHost.empty()) return false;   // 没记住任何设备
             sess.host = cfg.lastHost;
             sess.deviceId = cfg.lastDeviceId;
             sess.deviceName = cfg.lastDeviceName;
-            // 这条路径不扫网段，固件本来无从得知 —— 但「关于」和日志要显示它，
-            // 所以补一次单播查询（一次 UDP 往返，不扫网段）。
-            //
-            // ★ allowProbe=false 时**一次都不问**：待机唤醒走的就是这条路，
-            //   唤醒时多等 400ms，开头的声音已经错过了 —— 那正是当初
-            //   放弃扫描的原因。宁可那一轮日志写「未知」。
-            // ★ 必须清空：上一个会话可能连的是别的设备，留着就是错标。
+            // 这条路径不扫网段，但每次直连前都做一次有界身份 probe，避免旧 IP
+            // 被另一台 AirPlay 设备占用时静默送错音频。普通重连最多 400ms，
+            // 待机唤醒最多 150ms；probe 超时仍按现有路径直连。
             sess.deviceFirmware.clear();
-            // 节流：重连循环每几秒就会进来一次，不能每次都等这 400ms。
-            static ULONGLONG lastProbeTick = 0;
-            const ULONGLONG nowTick = GetTickCount64();
-            if (allowProbe && nowTick - lastProbeTick >= 15000) {
-                lastProbeTick = nowTick;
-                AirPlayDevice probed;
-                if (probeAirPlayDevice(sess.host, probed)) {
-                    if (!probed.deviceId.empty() && !sess.deviceId.empty() &&
-                        probed.deviceId != sess.deviceId) {
-                        // IP 被别的设备占了。这条只记日志，不改连接目标 ——
-                        // 设备换 IP 后按 deviceid 重新找是另一条已存在的逻辑。
-                        logLine("注意: " + sess.host + " 上应答的设备与上次记录的不是同一台（" +
-                                probed.deviceId + " != " + sess.deviceId + "），改走扫描");
-                        sess.directHostInvalidated.store(true);
-                        return false;
-                    } else {
-                        sess.deviceFirmware = deviceFirmwareLabel(probed);
-                    }
+            AirPlayDevice probed;
+            if (probeAirPlayDevice(sess.host, probed, quickProbe ? 150 : 400)) {
+                if (!probed.deviceId.empty() && !sess.deviceId.empty() &&
+                    probed.deviceId != sess.deviceId) {
+                    logLine("注意: " + sess.host + " 上应答的设备与上次记录的不是同一台（" +
+                            probed.deviceId + " != " + sess.deviceId + "），改走扫描");
+                    sess.directHostInvalidated.store(true);
+                    return false;
                 }
+                sess.deviceFirmware = deviceFirmwareLabel(probed);
             }
         }
         sess.usingRememberedHost.store(true);
@@ -4254,7 +4241,7 @@ int main(int argc, char** argv) {
                                (!forceScan && !cfg.lastHost.empty() &&
                                 !sess.directHostInvalidated.load());
         if (tryDirect) {
-            if (startWithRememberedDevice(!skipResolve)) return;   // 直连成功
+            if (startWithRememberedDevice(skipResolve)) return;   // 直连成功
             // 直连失败：静默回落。这里绝不能弹「启动失败」——
             // 重连循环每几秒来一次，会反复弹气泡。
             if (skipResolve) return;   // 待机唤醒没有回落路径，交给常规重连

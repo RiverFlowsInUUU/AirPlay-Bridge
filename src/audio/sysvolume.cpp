@@ -6,6 +6,7 @@
 #define NOMINMAX
 
 #include "sysvolume.h"
+#include "endpoint_status.h"
 
 #include <windows.h>
 #include <mmdeviceapi.h>
@@ -114,14 +115,14 @@ const CLSID CLSID_PolicyConfigVistaClient =
 
 // 把某个角色设成 targetId。
 // 优先用 Win11 注册的 Vista 版；失败再退回老版 IPolicyConfig。
-bool callSetDefaultEndpoint(PCWSTR targetId, ERole role) {
+HRESULT callSetDefaultEndpointHresult(PCWSTR targetId, ERole role) {
     {
         ComPtr<IPolicyConfigVista> pc;
         HRESULT hr = CoCreateInstance(CLSID_PolicyConfigVistaClient, nullptr, CLSCTX_ALL,
                                       __uuidof(IPolicyConfigVista),
                                       reinterpret_cast<void**>(pc.GetAddressOf()));
         if (SUCCEEDED(hr) && pc)
-            return SUCCEEDED(pc->SetDefaultEndpoint(targetId, role));
+            return pc->SetDefaultEndpoint(targetId, role);
     }
     {
         ComPtr<IPolicyConfig> pc;
@@ -129,9 +130,13 @@ bool callSetDefaultEndpoint(PCWSTR targetId, ERole role) {
                                       __uuidof(IPolicyConfig),
                                       reinterpret_cast<void**>(pc.GetAddressOf()));
         if (SUCCEEDED(hr) && pc)
-            return SUCCEEDED(pc->SetDefaultEndpoint(targetId, role));
+            return pc->SetDefaultEndpoint(targetId, role);
     }
-    return false;
+    return E_FAIL;
+}
+
+bool callSetDefaultEndpoint(PCWSTR targetId, ERole role) {
+    return SUCCEEDED(callSetDefaultEndpointHresult(targetId, role));
 }
 
 // 复核：该角色当前默认设备是不是 targetId。
@@ -148,6 +153,15 @@ bool isRoleDefault(const std::wstring& targetId, ERole role) {
     bool same = (targetId == id);
     CoTaskMemFree(id);
     return same;
+}
+
+bool endpointMissing(const std::wstring& id) {
+    ComPtr<IMMDeviceEnumerator> en;
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+                                IID_PPV_ARGS(&en)))) return false;
+    ComPtr<IMMDevice> dev;
+    const HRESULT hr = en->GetDevice(id.c_str(), &dev);
+    return isEndpointNotFound(hr);
 }
 
 } // namespace
@@ -204,7 +218,7 @@ std::wstring defaultRenderEndpointIdForRole(ERole role, bool* known) {
     ComPtr<IMMDevice> dev;
     const HRESULT hr = en->GetDefaultAudioEndpoint(eRender, role, &dev);
     if (FAILED(hr)) {
-        if (known && (hr == E_NOTFOUND || hr == HRESULT_FROM_WIN32(ERROR_NOT_FOUND)))
+        if (known && (isEndpointNotFound(hr)))
             *known = true;   // 明确不存在：可选角色可安全跳过
         return {};
     }
@@ -283,6 +297,7 @@ bool restoreDefaultRenderRoles(const RenderRoleSnapshot& snapshot) {
         const std::wstring id = utf8ToWide(roleId(snapshot, role));
         if (id.empty()) { all = false; continue; }
         if (isRoleDefault(id, r)) continue;
+        if (endpointMissing(id)) continue;   // 原端点已消失，路由状态随之作废
         bool restored = false;
         for (int attempt = 0; attempt < 5; ++attempt) {
             if (callSetDefaultEndpoint(id.c_str(), r) && isRoleDefault(id, r)) {
@@ -342,7 +357,7 @@ std::string defaultRenderDeviceNameForRole(ERole role, bool* known) {
     ComPtr<IMMDevice> dev;
     const HRESULT hr = en->GetDefaultAudioEndpoint(eRender, role, &dev);
     if (FAILED(hr)) {
-        if (known && (hr == E_NOTFOUND || hr == HRESULT_FROM_WIN32(ERROR_NOT_FOUND)))
+        if (known && (isEndpointNotFound(hr)))
             *known = true;
         return {};
     }
@@ -356,7 +371,8 @@ std::string defaultRenderDeviceNameForRole(ERole role, bool* known) {
     if (SUCCEEDED(ps->GetValue(PKEY_Device_FriendlyName, &pv)) && pv.vt == VT_LPWSTR)
         out = wideToUtf8(pv.pwszVal);
     PropVariantClear(&pv);
-    if (known) *known = true;
+    // 端点存在但友好名读取失败/为空，不能当成“明确没有角色”。
+    if (known) *known = !out.empty();
     return out;
 }
 
@@ -524,6 +540,7 @@ bool setDefaultRenderDevice(const std::string& nameSubstring,
         // 目标设置全部失败时，原角色通常根本没动过。先确认已恢复，
         // 不能因同一个故障导致重设原值也失败就误报 rollbackFailed。
         if (isRoleDefault(original[role], r)) return true;
+        if (endpointMissing(original[role])) return true;   // 原端点消失，无需恢复
         for (int attempt = 0; attempt < 5; ++attempt) {
             if (callSetDefaultEndpoint(original[role].c_str(), r) &&
                 isRoleDefault(original[role], r)) {
