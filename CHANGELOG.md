@@ -3,6 +3,20 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.76] - 2026-11-30
+
+**中文**
+
+### 修复
+
+- 设备发现查询严格按剩余时间等待，不再超过设定预算或接受超时后的迟到应答。
+
+**English**
+
+### Fixed
+
+- Device discovery queries now wait only within the remaining time budget and no longer accept late responses after the deadline.
+
 ## [1.5.75] - 2026-11-29
 
 **中文**

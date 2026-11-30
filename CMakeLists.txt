@@ -42,7 +42,7 @@ endif()
 # 2026-10-24：同一个 PROJECT_VERSION 现在还喂给 exe 的 VERSIONINFO 资源
 # （见 src/icons/bridge.rc），资源管理器「属性 → 详细信息」才不空白。
 # 仍是单一来源 —— 资源文件里不另存一份版本号。
-project(airplay_bridge VERSION 1.5.75 LANGUAGES CXX)
+project(airplay_bridge VERSION 1.5.76 LANGUAGES CXX)
 
 if(AIRPLAY_BRIDGE_ASAN)
     add_compile_options(/fsanitize=address /Zi)
@@ -270,6 +270,14 @@ if(MSVC)
     target_compile_options(mdns_records_test PRIVATE /W3 /utf-8)
 endif()
 add_test(NAME mdns_records COMMAND mdns_records_test)
+
+# mDNS select 分片必须受 deadline 剩余预算约束。
+add_executable(discovery_timing_test src/device/discovery_timing_test.cpp)
+target_include_directories(discovery_timing_test PRIVATE src/device)
+if(MSVC)
+    target_compile_options(discovery_timing_test PRIVATE /W3 /utf-8)
+endif()
+add_test(NAME discovery_timing COMMAND discovery_timing_test)
 
 # 托盘模态心跳嵌套/失败/销毁状态机。
 add_executable(modal_pump_state_test src/ui/modal_pump_state_test.cpp)

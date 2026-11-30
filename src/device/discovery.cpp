@@ -14,6 +14,7 @@
 #define NOMINMAX
 
 #include "discovery.h"
+#include "discovery_timing.h"
 #include "mdns_records.h"
 
 #include <winsock2.h>
@@ -127,11 +128,14 @@ bool queryOne(SOCKET s, const std::string& ip, AirPlayDevice& out, uint32_t wait
     // 托盘程序「开机数周不重启」是常态，所以用 64 位版本。
     const ULONGLONG deadline = GetTickCount64() + waitMs;
 
-    while (GetTickCount64() < deadline) {
+    while (true) {
+        const ULONGLONG now = GetTickCount64();
+        const uint64_t sliceUs = discoverySelectSliceUs(now, deadline);
+        if (sliceUs == 0) break;
         fd_set rd;
         FD_ZERO(&rd);
         FD_SET(s, &rd);
-        timeval tv{0, static_cast<long>(waitMs > 200 ? 200 : waitMs) * 1000};
+        timeval tv{0, static_cast<long>(sliceUs)};
         if (select(0, &rd, nullptr, nullptr, &tv) <= 0) {
             if ((requireDeviceId ? records.verified() : records.ready())) break;
             continue;
@@ -143,6 +147,8 @@ bool queryOne(SOCKET s, const std::string& ip, AirPlayDevice& out, uint32_t wait
         int got = recvfrom(s, reinterpret_cast<char*>(buf), sizeof(buf), 0,
                            reinterpret_cast<sockaddr*>(&from), &fromLen);
         if (got <= 12) continue;
+        // select 返回与 recvfrom 之间也可能跨过 deadline；迟到包不再接受。
+        if (GetTickCount64() >= deadline) break;
 
         // ★ 必须核对来源 IP —— 只收我们正在问的那台的应答。
         //

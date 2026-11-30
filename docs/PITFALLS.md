@@ -127,7 +127,9 @@ owner 并返回。
 TXT 会提前结束查询或污染 deviceId/model。现在 PTR 只认 `_airplay` owner，
 SRV/TXT 按精确实例名缓存关联；probe 还要求 deviceId 非空才算身份验证。
 全局 owner/TXT 字节必须有上限，且合法 PTR 实例优先保留缓存槽，避免无关
-多包应答无限占内存或饿死合法设备。
+多包应答无限占内存或饿死合法设备。查询的 `select` 分片还必须按 deadline
+剩余预算计算，接收后也要复查 deadline；否则最后一轮可多等一个分片，并把
+超时后的迟到应答当作成功。
 
 ### 防火墙规则全无效时也要保一条
 
