@@ -3,6 +3,20 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.77] - 2026-11-30
+
+**中文**
+
+### 修复
+
+- 缺少设备身份字段的损坏配置不再覆盖或替换完好备份，避免设备配对信息与设置静默丢失。
+
+**English**
+
+### Fixed
+
+- Corrupt configurations without a device identity no longer overwrite or replace valid backups, preventing silent loss of pairing information and settings.
+
 ## [1.5.76] - 2026-11-30
 
 **中文**

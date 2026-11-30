@@ -1,4 +1,4 @@
-# 外部审查整改报告（2026-11-28 起，最新 v1.5.76）
+# 外部审查整改报告（2026-11-28 起，最新 v1.5.77）
 
 ## 范围
 
@@ -12,6 +12,12 @@
 | `queryOne` 最后一轮 select 使用完整 waitMs，可能越过 deadline 并接受迟到应答 | select 按 deadline 剩余预算计算分片；recvfrom 后再次检查 deadline，超时包丢弃；新增纯逻辑边界测试 |
 
 第十六至第二十一轮未发现新增高置信度功能 bug，按规程未发空版。
+
+## v1.5.77 持续循环第二十三轮：配置备份完整性
+
+| 问题 | 整改 |
+|---|---|
+| 花括号配平但缺 `deviceId` 的主文件可覆盖唯一好 `.bak` | 新增 `jsonConfigBackupWorthy`：完整 JSON 且 `deviceId` 非空才可覆盖备份或作为恢复源；旧配置主文件加载语义不变 |
 
 ## v1.5.75 持续循环第十五轮：防火墙清理边界
 
@@ -219,14 +225,15 @@ PeakWindow 排队样本与模态分步清理确认为真问题，但跨线程/�
 - 第十四轮：托盘 haveNid 移入 Impl、删除旧 lastNid，TaskbarCreated 按当前状态重建，失败/销毁只影响本实例；CTest 15/15，reviewer 最终确认“可提交、可发版”。
 - 第十五轮：防火墙规则全 Invalid 时保留一条当前 exe 规则，避免同名规则被清空；CTest 15/15，reviewer 最终确认“可提交、可发版”。
 - 第二十二轮：mDNS select 按 deadline 剩余预算分片，接收后复查 deadline，迟到应答丢弃；CTest 16/16，reviewer 最终确认“可提交、可发版”。
+- 第二十三轮：配置备份准入与恢复源统一要求非空 deviceId，缺身份主文件不再污染好备份；CTest 16/16，reviewer 最终确认“可提交、可发版”。
 - CTest：可写 `%TEMP%` 下 16/16 通过；`oneshot_args` 10/10 通过。默认短路径 `%TEMP%` 会让 `config_store` 的 `MoveFileExW` 返回 err=5，属本机环境问题，测试文件与实现均未改动。
 - 上游协议测试：`raop_core_tests`、`raop_loop_tests` 两套全部通过。
 - `check_docs.py`：仓库外 CWD 运行 27/27 全绿；三份 workflow YAML 解析通过。
 - 补丁 marker：5 行全部能在 `patches/upstream-airplay2-sender-cpp.patch` 中匹配；子模块补丁干净应用、覆盖 4 个文件。
 - ASan 配置：`AIRPLAY_BRIDGE_ASAN=ON` 时 `CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL`。
-- 产物版本：FileVersion/ProductVersion 均为 1.5.76。
+- 产物版本：FileVersion/ProductVersion 均为 1.5.77。
 - 运行冒烟：`--audio-devices` 与 `--list` 正常；扫描到 HomePod，当前默认输出为 Realtek，配置中无未恢复的接管标记。120 秒长连未完成：Harness 的进程包装未稳定返回，未把它记作通过。
 
 ## 交付边界
 
-- 本报告随 v1.5.76 代码提交；tag 推送后由 `release.yml` 构建安装包并发布。
+- 本报告随 v1.5.77 代码提交；tag 推送后由 `release.yml` 构建安装包并发布。

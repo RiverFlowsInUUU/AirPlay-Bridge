@@ -221,6 +221,7 @@ int main() {
 
         // 第一次保存：.bak 还生成不出来（正式文件不存在），正常
         BridgeConfig first;
+        first.deviceId     = "LOCAL-AAA";
         first.volume       = 33;
         first.lastDeviceId = "DEV-AAA";
         first.language     = "en";
@@ -228,6 +229,7 @@ int main() {
 
         // 第二次保存：这次会把上一份复制成 .bak
         BridgeConfig second;
+        second.deviceId     = "LOCAL-BBB";
         second.volume       = 66;
         second.lastDeviceId = "DEV-BBB";
         second.language     = "zh";
@@ -320,10 +322,12 @@ int main() {
         removeFile(kFile + ".tmp");
 
         BridgeConfig first;
+        first.deviceId     = "LOCAL-AAA";
         first.lastDeviceId = "DEV-AAA";
         first.volume       = 33;
         saveConfig(kFile, first);
         BridgeConfig second;
+        second.deviceId     = "LOCAL-BBB";
         second.lastDeviceId = "DEV-BBB";
         second.volume       = 66;
         saveConfig(kFile, second);          // 生成 .bak = DEV-AAA
@@ -424,6 +428,58 @@ int main() {
         out2.volume = 55;
         check(!loadConfig(kFile, out2), "截断在字符串内 '}' 上的半份必须被拦下");
         checkInt(out2.volume, 55, "被拦时传入值不动");
+
+        removeFile(kFile);
+        removeFile(kFile + ".bak");
+        removeFile(kFile + ".corrupt");
+    }
+
+    // ---- 4e. ★ 缺 deviceId 的配平 JSON 不能覆盖 .bak 或作为恢复源 ----
+    std::printf("\n4e. 备份完整性：非空 deviceId 是身份锚点\n");
+    {
+        removeFile(kFile);
+        removeFile(kFile + ".bak");
+        removeFile(kFile + ".corrupt");
+
+        BridgeConfig first;
+        first.deviceId = "LOCAL-GOOD";
+        first.volume = 11;
+        check(saveConfig(kFile, first), "建立首份好配置");
+        BridgeConfig second;
+        second.deviceId = "LOCAL-GOOD-2";
+        second.volume = 22;
+        check(saveConfig(kFile, second), "第二份保存生成好 .bak");
+
+        // 花括号配平但缺身份字段：loadConfig 可按旧语义宽容读取，
+        // 但它没有资格顶掉唯一好备份。
+        writeRaw(kFile, "{\"volume\": 50, \"language\": \"en\"}");
+        BridgeConfig third;
+        third.deviceId = "LOCAL-GOOD-3";
+        third.volume = 33;
+        check(saveConfig(kFile, third), "缺身份主文件存在时仍可保存新配置");
+        {
+            BridgeConfig bak;
+            check(loadConfig(kFile + ".bak", bak), "缺身份主文件不得污染 .bak");
+            checkStr(bak.deviceId, "LOCAL-GOOD", ".bak 仍保留原 deviceId");
+            checkInt(bak.volume, 11, ".bak 仍保留原 volume");
+        }
+
+        // 空 deviceId 同样没有备份资格。
+        writeRaw(kFile, "{\"deviceId\": \"\", \"volume\": 50}");
+        BridgeConfig fourth;
+        fourth.deviceId = "LOCAL-GOOD-4";
+        check(saveConfig(kFile, fourth), "空身份主文件存在时仍可保存");
+        {
+            BridgeConfig bak;
+            check(loadConfig(kFile + ".bak", bak), "空身份主文件不得污染 .bak");
+            checkStr(bak.deviceId, "LOCAL-GOOD", "空身份覆盖尝试后 .bak 不变");
+        }
+
+        // 主文件截断 + .bak 也缺身份时，不能把缺字段备份恢复成主文件。
+        writeRaw(kFile, "{\"deviceId\": \"BROKEN\"");
+        writeRaw(kFile + ".bak", "{\"volume\": 50}");
+        BridgeConfig out;
+        check(!loadConfig(kFile, out), "缺身份 .bak 不能作为恢复源");
 
         removeFile(kFile);
         removeFile(kFile + ".bak");

@@ -252,6 +252,13 @@ bool jsonBracesBalanced(const std::string& s) {
     return depth == 0 && !inStr;                // 没闭合的字符串 = 截断
 }
 
+// 只有带非空 deviceId 的完整 JSON 才有资格覆盖 .bak 或作为恢复源。
+// deviceId 是接收端身份锚点；缺它时 loadConfig 仍可按旧配置语义宽容加载，
+// 但这类文件不能顶掉唯一完好的备份。
+bool jsonConfigBackupWorthy(const std::string& s) {
+    return jsonBracesBalanced(s) && !jsonGetString(s, "deviceId").empty();
+}
+
 bool loadConfig(const std::string& path, BridgeConfig& out) {
     std::ifstream f(path, std::ios::binary);
     if (!f) return false;
@@ -309,11 +316,10 @@ bool loadConfig(const std::string& path, BridgeConfig& out) {
                 if (b) b << j;
             }
 
-            // 试着用旧备份顶上：它自己也得是一份完整 JSON。
-            // 用与主文件同一套 jsonBracesBalanced 判据 —— 备份要是
-            // 「花括号合法但字段损坏」的半份，恢复出来还是丢字段的
-            // 配置，不如不恢复（N7）。
-            if (jsonBracesBalanced(bakText)) {
+            // 试着用旧备份顶上：它自己也得是完整 JSON 且带非空 deviceId。
+            // 「花括号合法但缺身份字段」的半份不能作为恢复源，否则会把
+            // 丢字段的配置重新写回主文件（N7）。
+            if (jsonConfigBackupWorthy(bakText)) {
                 // ★ 恢复成功后**立刻写回主文件**，让这次修复自己站得住。
                 //
                 //   只改内存的话，坏的主文件还在原地；只要下次启动前
@@ -562,8 +568,9 @@ const std::string tmpPath = path + ".tmp";
 //   第三个参数是 bFailIfExists：传 FALSE = **允许覆盖**。
 //   必须覆盖 —— 否则 .bak 会永远停在第一次保存的那份，越用越旧。
 //   要的正是"上一次成功保存的内容"。
-//   但当前主文件如果是损坏 JSON，绝不能把它复制成 .bak：恢复写回失败时
-//   主文件会保持损坏，而无条件 CopyFile 会毁掉唯一完好的旧备份。
+//   但当前主文件如果是损坏 JSON 或缺非空 deviceId，绝不能把它复制成
+//   .bak：恢复写回失败时主文件会保持损坏，而无条件 CopyFile 会毁掉唯一
+//   完好的旧备份。
 //   失败不致命（只影响恢复能力），不能因此让保存失败。
 //   第一次保存时正式文件还不存在，跳过备份，正常。
 {
@@ -573,7 +580,7 @@ const std::string tmpPath = path + ".tmp";
         if (current) {
             std::stringstream cs;
             cs << current.rdbuf();
-            currentValid = jsonBracesBalanced(cs.str());
+            currentValid = jsonConfigBackupWorthy(cs.str());
         }
     }
     if (currentValid) {
