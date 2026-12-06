@@ -58,4 +58,18 @@ private:
     long long firstAtMs_ = -1;
 };
 
+// 自动气泡节流：冷却期内的自动提示不再弹，由调用方改走 tooltip/日志。
+// 启动时「已连接」聚合气泡之后，静音建议等后到的提示不再连弹第二个。
+class BalloonThrottle {
+public:
+    bool due(long long nowMs, long long cooldownMs = 60000) {
+        if (lastMs_ >= 0 && nowMs - lastMs_ < cooldownMs) return false;
+        lastMs_ = nowMs;
+        return true;
+    }
+
+private:
+    long long lastMs_ = -1;
+};
+
 } // namespace fxchain

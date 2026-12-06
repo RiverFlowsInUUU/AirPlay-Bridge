@@ -43,6 +43,13 @@ int main() {
     a.add("only-a", 0);
     check(a.size() == 1 && b.empty(), "实例之间互不影响");
 
+    BalloonThrottle throttle;
+    check(throttle.due(1000), "第一条气泡允许");
+    check(!throttle.due(2000), "冷却期内不再弹");
+    check(!throttle.due(60999), "冷却期最后一毫秒仍不弹");
+    check(throttle.due(61000), "冷却期满后允许");
+    check(throttle.due(70000, 1000), "自定义冷却期生效");
+
     std::printf("\n结果: %d/%d 通过，%d 失败\n",
                 checks - failures, checks, failures);
     return failures ? 1 : 0;

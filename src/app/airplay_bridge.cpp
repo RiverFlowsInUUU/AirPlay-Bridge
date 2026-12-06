@@ -30,6 +30,7 @@
 #include "cleanup_state.h"
 #include "oneshot_args.h"
 #include "startup_notice.h"
+#include "update_url.h"
 #include "capture_watchdog.h"
 #include "wasapi_capture.h"
 #include "resampler.h"
@@ -321,6 +322,47 @@ std::string jsonField(const std::string& body, const std::string& key) {
     return body.substr(pos + 1, end - pos - 1);
 }
 
+// api.github.com 匿名请求的共享配额（60 次/小时/IP）用尽后回退：
+// github.com 的 releases/latest 重定向不受该配额限制，只取 Location 里的 tag。
+std::string fetchLatestTagViaRedirect() {
+    HINTERNET hS = WinHttpOpen(L"AirPlayBridge/" L"" APP_VERSION,
+                               WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                               WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!hS) return {};
+    WinHttpSetTimeouts(hS, 5000, 5000, 5000, 5000);
+
+    std::string tag;
+    HINTERNET hC = WinHttpConnect(hS, L"github.com", INTERNET_DEFAULT_HTTPS_PORT, 0);
+    if (hC) {
+        HINTERNET hR = WinHttpOpenRequest(
+            hC, L"GET", L"/RiverFlowsInUUU/AirPlay-Bridge/releases/latest",
+            nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+            WINHTTP_FLAG_SECURE);
+        if (hR) {
+            // 不跟随重定向，才能从 302 的 Location 取出 tag。
+            DWORD policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+            WinHttpSetOption(hR, WINHTTP_OPTION_REDIRECT_POLICY, &policy, sizeof(policy));
+            if (WinHttpSendRequest(hR, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
+                                   WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+                WinHttpReceiveResponse(hR, nullptr)) {
+                wchar_t loc[1024] = {};
+                DWORD len = sizeof(loc);
+                if (WinHttpQueryHeaders(hR, WINHTTP_QUERY_CUSTOM, L"Location",
+                                        loc, &len, WINHTTP_NO_HEADER_INDEX)) {
+                    std::string narrow;
+                    for (const wchar_t* p = loc; *p; ++p)
+                        narrow.push_back(*p < 128 ? static_cast<char>(*p) : '?');
+                    tag = parseLatestTagFromLocation(narrow);
+                }
+            }
+            WinHttpCloseHandle(hR);
+        }
+        WinHttpCloseHandle(hC);
+    }
+    WinHttpCloseHandle(hS);
+    return tag;
+}
+
 // 拉一次最新 release。成功返回 true，结果填进 tag / url。
 bool fetchLatestRelease(std::string& tag, std::string& url) {
     HINTERNET hS = WinHttpOpen(L"AirPlayBridge/" L"" APP_VERSION,
@@ -373,10 +415,16 @@ bool fetchLatestRelease(std::string& tag, std::string& url) {
         WinHttpCloseHandle(hC);
     }
     WinHttpCloseHandle(hS);
-    if (!ok) return false;
-
-    tag = jsonField(body, "tag_name");
-    url = jsonField(body, "html_url");
+    if (ok) {
+        tag = jsonField(body, "tag_name");
+        url = jsonField(body, "html_url");
+    }
+    if (tag.empty()) {
+        // API 不可用（常见：出口 IP 的匿名配额用尽 → 403）。走重定向回退，
+        // 只拿到 tag，再拼发布页。
+        tag = fetchLatestTagViaRedirect();
+        url = releasePageUrl(tag);
+    }
     return !tag.empty();
 }
 
@@ -4033,6 +4081,9 @@ int main(int argc, char** argv) {
     sess.cfgPath = cfgPath;   // 崩溃保护要用
     // 启动阶段的多条提示先排队，只在「已连接」或宽限期到点后合并弹一条。
     StartupNotice startupNotice;
+    // 自动气泡节流：启动聚合气泡之后，后到的自动提示（如静音建议）
+    // 冷却期内改走 tooltip，不再连弹第二个。
+    BalloonThrottle autoBalloons;
     sess.onFirstConnect = [&startupNotice](const std::string& dev) {
         // 首次连上时合并弹一次。托盘图标只有 16px，颜色变化不明显，
         // 新用户需要一个明确的"连上了"信号；其它启动提示也搭这趟车，
@@ -4381,6 +4432,7 @@ int main(int argc, char** argv) {
         {
             const long long tickMs = steadyNowMs();
             if (startupNotice.due(sess.connected.load(), tickMs)) {
+                autoBalloons.due(tickMs);   // 记下这条聚合气泡的时间
                 tray.notify("AirPlay Bridge", startupNotice.take());
             }
         }
@@ -5426,9 +5478,18 @@ int main(int argc, char** argv) {
                                 // 一次就够（本次运行只弹一次）。
                                 if (!muteAdviceShown) {
                                     muteAdviceShown = true;
-                                    tray.notify("AirPlay Bridge", i18n::tr(
+                                    const char* advice = i18n::tr(
                                         "这台电脑在静音时无法采集声音，已自动恢复。"
-                                        "想让电脑自己不出声，请安装虚拟声卡（VB-Cable）。"));
+                                        "想让电脑自己不出声，请安装虚拟声卡（VB-Cable）。");
+                                    // 聚合气泡还没弹就并进去；刚弹过就不要再弹
+                                    // 第二个：冷却期内改写到 tooltip，悬停仍能看到。
+                                    const long long adviceMs = steadyNowMs();
+                                    if (!startupNotice.empty())
+                                        startupNotice.add(advice, adviceMs);
+                                    else if (autoBalloons.due(adviceMs))
+                                        tray.notify("AirPlay Bridge", advice);
+                                    else
+                                        tray.setTooltip(std::string("AirPlay Bridge - ") + advice);
                                 }
                             }
                         }

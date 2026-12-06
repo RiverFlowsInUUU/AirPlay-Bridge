@@ -3,6 +3,22 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.79] - 2026-12-06
+
+**中文**
+
+### 修复
+
+- 「检查更新」在 GitHub 接口限流时不再直接失败，会改用发布页重定向获取最新版本。
+- 启动时「已连接」之后不再连弹静音建议的第二个通知，冷却期内该建议显示在托盘提示里。
+
+**English**
+
+### Fixed
+
+- "Check for updates" no longer fails outright when the GitHub API is rate-limited; it falls back to the release-page redirect to find the latest version.
+- A second notification with mute advice no longer follows the startup "connected" notice; within the cooldown it is shown in the tray tooltip instead.
+
 ## [1.5.78] - 2026-12-06
 
 **中文**
