@@ -29,6 +29,7 @@
 #include "peak_window.h"
 #include "cleanup_state.h"
 #include "oneshot_args.h"
+#include "startup_notice.h"
 #include "capture_watchdog.h"
 #include "wasapi_capture.h"
 #include "resampler.h"
@@ -4030,12 +4031,15 @@ int main(int argc, char** argv) {
     Session sess;
     sess.cfg = &cfg;
     sess.cfgPath = cfgPath;   // 崩溃保护要用
-    sess.onFirstConnect = [&tray](const std::string& dev) {
-        // 首次连上弹一次。托盘图标只有 16px，颜色变化不明显，
-        // 新用户需要一个明确的"连上了"信号。
-        tray.notify("AirPlay Bridge",
-                    dev.empty() ? std::string(i18n::tr("已连接"))
-                                : (std::string(i18n::tr("已连接: ")) + dev));
+    // 启动阶段的多条提示先排队，只在「已连接」或宽限期到点后合并弹一条。
+    StartupNotice startupNotice;
+    sess.onFirstConnect = [&startupNotice](const std::string& dev) {
+        // 首次连上时合并弹一次。托盘图标只有 16px，颜色变化不明显，
+        // 新用户需要一个明确的"连上了"信号；其它启动提示也搭这趟车，
+        // 不再各自弹一个气泡。
+        startupNotice.add(dev.empty() ? std::string(i18n::tr("已连接"))
+                                      : (std::string(i18n::tr("已连接: ")) + dev),
+                          steadyNowMs());
     };
     sess.onStatus = [&tray, &sess](const std::string& s) {
         std::string tip = "AirPlay Bridge - " + s;
@@ -4255,8 +4259,9 @@ int main(int argc, char** argv) {
                 logLine("采集端点处于静音（环回采不到声音），已自动解除");
                 if (!muteHealNotified) {
                     muteHealNotified = true;
-                    tray.notify("AirPlay Bridge", i18n::tr(
-                        "电脑输出原本处于静音，已自动解除，否则无法采集声音。"));
+                    startupNotice.add(i18n::tr(
+                        "电脑输出原本处于静音，已自动解除，否则无法采集声音。"),
+                        steadyNowMs());
                 }
             } else {
                 logLine("采集端点处于静音，且解除失败 —— 本次连接大概率没有声音");
@@ -4300,9 +4305,9 @@ int main(int argc, char** argv) {
             // 一个灰图标 + 菜单里「尚未扫描到设备」，无从判断是坏了
             // 还是没配好。exchange 消费掉，重连循环里不会再弹。
             if (g_notifyIfNoDevice.exchange(false)) {
-                tray.notify("AirPlay Bridge", i18n::tr(
-                                "没找到 AirPlay 设备。请确认音箱已通电，"
-                                "并且和这台电脑在同一个网络下。"));
+                startupNotice.add(i18n::tr(
+                    "没找到 AirPlay 设备。请确认音箱已通电，"
+                    "并且和这台电脑在同一个网络下。"), steadyNowMs());
             }
         }
     };
@@ -4367,9 +4372,17 @@ int main(int argc, char** argv) {
         // 200ms，听起来像回声。用户不知道原因，只会觉得「音质有问题」。
         if (sess.takeoverUnavailable && !takeoverAdviceShown) {
             takeoverAdviceShown = true;
-            tray.notify("AirPlay Bridge", i18n::tr(
+            startupNotice.add(i18n::tr(
                 "未检测到虚拟声卡，电脑和设备会同时出声（有轻微回声）。"
-                "安装 VB-Cable 后可让电脑静音。"));
+                "安装 VB-Cable 后可让电脑静音。"), steadyNowMs());
+        }
+
+        // 启动提示合并：同一时刻只弹一条，连上就弹，没连上等宽限期。
+        {
+            const long long tickMs = steadyNowMs();
+            if (startupNotice.due(sess.connected.load(), tickMs)) {
+                tray.notify("AirPlay Bridge", startupNotice.take());
+            }
         }
 
         tray.pump([&](TrayEvent e) {

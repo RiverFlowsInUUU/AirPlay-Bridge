@@ -1,9 +1,15 @@
-# 外部审查整改报告（2026-11-28 起，最新 v1.5.77）
+# 外部审查整改报告（2026-11-28 起，最新 v1.5.78）
 
 ## 范围
 
 外部审查报告 19 条发现 + 6 条性能优化 + 5 条测试缺口，逐条核对后：
 11 条成立、5 条部分成立、3 条误报。本报告记录实际改动与验证结果。
+
+## v1.5.78 持续循环第三十三轮：启动通知合并
+
+| 问题 | 整改 |
+|---|---|
+| 开机启动时可能同时弹出已连接、静音自愈、缺虚拟声卡等多个气泡 | 新增 `StartupNotice` 队列：相同提示去重、上限 4 条，只在「已连接」或 10 秒宽限期后合并弹一条 |
 
 ## v1.5.76 持续循环第二十二轮：mDNS deadline 越界
 
@@ -226,14 +232,14 @@ PeakWindow 排队样本与模态分步清理确认为真问题，但跨线程/�
 - 第十五轮：防火墙规则全 Invalid 时保留一条当前 exe 规则，避免同名规则被清空；CTest 15/15，reviewer 最终确认“可提交、可发版”。
 - 第二十二轮：mDNS select 按 deadline 剩余预算分片，接收后复查 deadline，迟到应答丢弃；CTest 16/16，reviewer 最终确认“可提交、可发版”。
 - 第二十三轮：配置备份准入与恢复源统一要求非空 deviceId，缺身份主文件不再污染好备份；CTest 16/16，reviewer 最终确认“可提交、可发版”。
-- CTest：可写 `%TEMP%` 下 16/16 通过；`oneshot_args` 10/10 通过。默认短路径 `%TEMP%` 会让 `config_store` 的 `MoveFileExW` 返回 err=5，属本机环境问题，测试文件与实现均未改动。
+- CTest：可写 `%TEMP%` 下 17/17 通过；`oneshot_args` 10/10 通过。默认短路径 `%TEMP%` 会让 `config_store` 的 `MoveFileExW` 返回 err=5，属本机环境问题，测试文件与实现均未改动。
 - 上游协议测试：`raop_core_tests`、`raop_loop_tests` 两套全部通过。
 - `check_docs.py`：仓库外 CWD 运行 27/27 全绿；三份 workflow YAML 解析通过。
 - 补丁 marker：5 行全部能在 `patches/upstream-airplay2-sender-cpp.patch` 中匹配；子模块补丁干净应用、覆盖 4 个文件。
 - ASan 配置：`AIRPLAY_BRIDGE_ASAN=ON` 时 `CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL`。
-- 产物版本：FileVersion/ProductVersion 均为 1.5.77。
+- 产物版本：FileVersion/ProductVersion 均为 1.5.78。
 - 运行冒烟：`--audio-devices` 与 `--list` 正常；扫描到 HomePod，当前默认输出为 Realtek，配置中无未恢复的接管标记。120 秒长连未完成：Harness 的进程包装未稳定返回，未把它记作通过。
 
 ## 交付边界
 
-- 本报告随 v1.5.77 代码提交；tag 推送后由 `release.yml` 构建安装包并发布。
+- 本报告随 v1.5.78 代码提交；tag 推送后由 `release.yml` 构建安装包并发布。

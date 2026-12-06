@@ -3,6 +3,20 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.78] - 2026-12-06
+
+**中文**
+
+### 修改
+
+- 启动时的多条提示（已连接、静音自愈、缺少虚拟声卡等）合并为一条通知，不再一次弹出多个气泡。
+
+**English**
+
+### Changed
+
+- Multiple startup notices (connected, mute healed, missing virtual audio cable, and similar) are merged into a single notification instead of several balloons at once.
+
 ## [1.5.77] - 2026-11-30
 
 **中文**
