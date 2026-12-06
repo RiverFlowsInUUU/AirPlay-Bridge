@@ -4853,7 +4853,7 @@ int main(int argc, char** argv) {
                     tray.notify("AirPlay Bridge",
                                     std::string(i18n::tr("延迟已设为 ")) +
                                     std::to_string(cfg.latencyMs) +
-                                    std::string("ms") + i18n::tr("，正在重连…"));
+                                    i18n::tr("ms，正在重连…"));
                     // 延迟写在握手参数里，必须重连才生效
                     if (sess.running.load()) {
                         sess.teardown();
@@ -4870,7 +4870,7 @@ int main(int argc, char** argv) {
                         tray.notify("AirPlay Bridge",
                                         std::string(i18n::tr("延迟已设为 ")) +
                                         std::to_string(picked) +
-                                        std::string("ms") + i18n::tr("，正在重连…"));
+                                        i18n::tr("ms，正在重连…"));
                         if (sess.running.load()) {
                             sess.teardown();
                             tryConnect();
@@ -5178,7 +5178,7 @@ int main(int argc, char** argv) {
                             about += char(10);
                             about += std::string(i18n::tr("对端设备")) + ": " +
                                      (sess.deviceName.empty() ? sess.host : sess.deviceName) +
-                                     " (" + sess.deviceFirmware + ")";
+                                     "  ·  " + sess.deviceFirmware;
                         }
                         about += char(10); about += char(10);
                         about += kProjectUrl;

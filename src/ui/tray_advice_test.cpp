@@ -32,16 +32,18 @@ int main() {
 
     a.set("cable", "未检测到虚拟声卡");
     a.set("mute", "电脑输出曾静音");
-    checkStr(a.appendTo("状态", 128), "状态\n未检测到虚拟声卡\n电脑输出曾静音",
-             "按加入顺序追加");
+    checkStr(a.appendTo("状态", 128),
+             "状态\n　　未检测到虚拟声卡\n　　电脑输出曾静音",
+             "提示行带全角缩进");
 
     a.set("cable", "未检测到虚拟声卡（已更新）");
     check(a.size() == 2, "同 key 覆盖不新增");
-    checkStr(a.appendTo("状态", 128), "状态\n未检测到虚拟声卡（已更新）\n电脑输出曾静音",
+    checkStr(a.appendTo("状态", 128),
+             "状态\n　　未检测到虚拟声卡（已更新）\n　　电脑输出曾静音",
              "覆盖后内容更新");
 
     a.clear("cable");
-    checkStr(a.appendTo("状态", 128), "状态\n电脑输出曾静音", "按 key 清除");
+    checkStr(a.appendTo("状态", 128), "状态\n　　电脑输出曾静音", "按 key 清除");
 
     a.set("x1", "1");
     a.set("x2", "2");

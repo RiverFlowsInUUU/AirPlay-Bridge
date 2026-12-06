@@ -179,7 +179,7 @@ const Entry kEntries[] = {
     {"没找到 AirPlay 设备。请确认音箱已通电，并且和这台电脑在同一个网络下。",
      "No AirPlay device found. Make sure the speaker is powered on and on the same network as this PC."},
     {"延迟已设为 ", "Latency set to "},
-    {"，正在重连…", " - reconnecting..."},
+    {"ms，正在重连…", " ms - reconnecting..."},
     {"音质已调整，正在重连…", "Quality changed - reconnecting..."},
     {"正在扫描局域网设备…", "Scanning the local network..."},
 

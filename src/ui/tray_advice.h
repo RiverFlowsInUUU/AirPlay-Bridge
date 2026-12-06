@@ -41,24 +41,30 @@ public:
 
     // 把提示逐行追加到状态文本后面，整个结果不超过 maxChars 个字符
     // （按码点计，与 szTip 的宽字符预算同量级）。超出时截断该行并加 "…"。
+    // 排版：提示行前加全角空格做视觉缩进，跟状态行拉开一档。
     std::string appendTo(const std::string& base, size_t maxChars) const {
         if (lines_.empty()) return base;
         size_t used = codePoints(base);
         if (used >= maxChars) return base;
         std::string out = base;
         for (const auto& line : lines_) {
-            if (used + 1 >= maxChars) break;   // 至少还要留 1 个字符
-            const size_t budget = maxChars - used - 1;   // 减去换行
+            const size_t indent = codePoints(kIndent);
+            if (used + 1 + indent >= maxChars) break;   // 至少还要留 1 个字符
+            const size_t budget = maxChars - used - 1 - indent;
             std::string text = line.second;
             if (codePoints(text) > budget) text = truncateCodePoints(text, budget);
             out += '\n';
+            out += kIndent;
             out += text;
-            used += 1 + codePoints(text);
+            used += 1 + indent + codePoints(text);
         }
         return out;
     }
 
 private:
+    // 提示行的缩进：两个全角空格，让 tooltip 的提示块与状态行有层次感。
+    static constexpr const char* kIndent = "\xE3\x80\x80\xE3\x80\x80";
+
     static size_t codePoints(const std::string& s) {
         size_t n = 0;
         for (const char c : s)

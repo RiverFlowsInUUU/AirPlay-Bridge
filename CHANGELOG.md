@@ -3,6 +3,20 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.81] - 2026-12-06
+
+**中文**
+
+### 修改
+
+- 托盘提示与弹窗的文字排版更整齐：提示行带缩进、延迟通知单位统一、关于窗口信息分行更清晰。
+
+**English**
+
+### Changed
+
+- Text layout in tray tooltips and dialogs is tidier: indented advice lines, consistent latency notification units, and a cleaner About dialog.
+
 ## [1.5.80] - 2026-12-06
 
 **中文**
