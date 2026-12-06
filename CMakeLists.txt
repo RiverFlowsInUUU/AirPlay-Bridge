@@ -42,7 +42,7 @@ endif()
 # 2026-10-24：同一个 PROJECT_VERSION 现在还喂给 exe 的 VERSIONINFO 资源
 # （见 src/icons/bridge.rc），资源管理器「属性 → 详细信息」才不空白。
 # 仍是单一来源 —— 资源文件里不另存一份版本号。
-project(airplay_bridge VERSION 1.5.79 LANGUAGES CXX)
+project(airplay_bridge VERSION 1.5.80 LANGUAGES CXX)
 
 if(AIRPLAY_BRIDGE_ASAN)
     add_compile_options(/fsanitize=address /Zi)
@@ -215,14 +215,6 @@ if(MSVC)
 endif()
 add_test(NAME oneshot_args COMMAND oneshot_args_test)
 
-# 启动提示合并：同一时刻最多弹一条，连上即弹、宽限期兜底。
-add_executable(startup_notice_test src/app/startup_notice_test.cpp)
-target_include_directories(startup_notice_test PRIVATE src/app)
-if(MSVC)
-    target_compile_options(startup_notice_test PRIVATE /W3 /utf-8)
-endif()
-add_test(NAME startup_notice COMMAND startup_notice_test)
-
 # 更新检查回退：API 限流时从 releases/latest 重定向解析版本。
 add_executable(update_url_test src/app/update_url_test.cpp)
 target_include_directories(update_url_test PRIVATE src/app)
@@ -230,6 +222,14 @@ if(MSVC)
     target_compile_options(update_url_test PRIVATE /W3 /utf-8)
 endif()
 add_test(NAME update_url COMMAND update_url_test)
+
+# 托盘 tooltip 常驻提示：同 key 覆盖、上限与字符预算。
+add_executable(tray_advice_test src/ui/tray_advice_test.cpp)
+target_include_directories(tray_advice_test PRIVATE src/ui)
+if(MSVC)
+    target_compile_options(tray_advice_test PRIVATE /W3 /utf-8)
+endif()
+add_test(NAME tray_advice COMMAND tray_advice_test)
 
 # 采集 run/stop 原子状态机：防止 stop 落在 guard 与 store 之间后 join 卡死。
 add_executable(run_gate_test src/audio/run_gate_test.cpp)

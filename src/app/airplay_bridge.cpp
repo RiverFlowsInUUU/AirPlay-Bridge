@@ -29,7 +29,6 @@
 #include "peak_window.h"
 #include "cleanup_state.h"
 #include "oneshot_args.h"
-#include "startup_notice.h"
 #include "update_url.h"
 #include "capture_watchdog.h"
 #include "wasapi_capture.h"
@@ -4079,18 +4078,13 @@ int main(int argc, char** argv) {
     Session sess;
     sess.cfg = &cfg;
     sess.cfgPath = cfgPath;   // 崩溃保护要用
-    // 启动阶段的多条提示先排队，只在「已连接」或宽限期到点后合并弹一条。
-    StartupNotice startupNotice;
-    // 自动气泡节流：启动聚合气泡之后，后到的自动提示（如静音建议）
-    // 冷却期内改走 tooltip，不再连弹第二个。
-    BalloonThrottle autoBalloons;
-    sess.onFirstConnect = [&startupNotice](const std::string& dev) {
-        // 首次连上时合并弹一次。托盘图标只有 16px，颜色变化不明显，
-        // 新用户需要一个明确的"连上了"信号；其它启动提示也搭这趟车，
-        // 不再各自弹一个气泡。
-        startupNotice.add(dev.empty() ? std::string(i18n::tr("已连接"))
-                                      : (std::string(i18n::tr("已连接: ")) + dev),
-                          steadyNowMs());
+    // 启动只弹「已连接」一条气泡；其余提示都进托盘 tooltip（TrayAdvice）。
+    sess.onFirstConnect = [&tray](const std::string& dev) {
+        // 首次连上弹一次。托盘图标只有 16px，颜色变化不明显，
+        // 新用户需要一个明确的"连上了"信号。
+        tray.notify("AirPlay Bridge",
+                    dev.empty() ? std::string(i18n::tr("已连接"))
+                                : (std::string(i18n::tr("已连接: ")) + dev));
     };
     sess.onStatus = [&tray, &sess](const std::string& s) {
         std::string tip = "AirPlay Bridge - " + s;
@@ -4310,9 +4304,9 @@ int main(int argc, char** argv) {
                 logLine("采集端点处于静音（环回采不到声音），已自动解除");
                 if (!muteHealNotified) {
                     muteHealNotified = true;
-                    startupNotice.add(i18n::tr(
-                        "电脑输出原本处于静音，已自动解除，否则无法采集声音。"),
-                        steadyNowMs());
+                    // 不弹气泡：只进 tooltip 的常驻提示。
+                    tray.setAdvice("mute-healed",
+                                   i18n::tr("电脑输出曾静音，已自动解除"));
                 }
             } else {
                 logLine("采集端点处于静音，且解除失败 —— 本次连接大概率没有声音");
@@ -4352,13 +4346,12 @@ int main(int argc, char** argv) {
             // probe 的直连，避免 mDNS 暂时失败时形成永久锁定。
             sess.directHostInvalidated.store(false);
             tray.setTooltip(i18n::tr("AirPlay Bridge - 未找到设备"));
-            // 首次运行那一次额外给个气泡 —— 否则用户看到的就是
-            // 一个灰图标 + 菜单里「尚未扫描到设备」，无从判断是坏了
-            // 还是没配好。exchange 消费掉，重连循环里不会再弹。
+            // 首次运行那一次把说明放进 tooltip 常驻提示（不弹气泡）：
+            // 否则用户只看到一个灰图标，无从判断是坏了还是没配好。
             if (g_notifyIfNoDevice.exchange(false)) {
-                startupNotice.add(i18n::tr(
+                tray.setAdvice("no-device", i18n::tr(
                     "没找到 AirPlay 设备。请确认音箱已通电，"
-                    "并且和这台电脑在同一个网络下。"), steadyNowMs());
+                    "并且和这台电脑在同一个网络下。"));
             }
         }
     };
@@ -4423,18 +4416,9 @@ int main(int argc, char** argv) {
         // 200ms，听起来像回声。用户不知道原因，只会觉得「音质有问题」。
         if (sess.takeoverUnavailable && !takeoverAdviceShown) {
             takeoverAdviceShown = true;
-            startupNotice.add(i18n::tr(
-                "未检测到虚拟声卡，电脑和设备会同时出声（有轻微回声）。"
-                "安装 VB-Cable 后可让电脑静音。"), steadyNowMs());
-        }
-
-        // 启动提示合并：同一时刻只弹一条，连上就弹，没连上等宽限期。
-        {
-            const long long tickMs = steadyNowMs();
-            if (startupNotice.due(sess.connected.load(), tickMs)) {
-                autoBalloons.due(tickMs);   // 记下这条聚合气泡的时间
-                tray.notify("AirPlay Bridge", startupNotice.take());
-            }
+            // 不弹气泡：只进 tooltip 的常驻提示。
+            tray.setAdvice("virtual-cable", i18n::tr(
+                "未检测到虚拟声卡：电脑与设备会同时出声（可装 VB-Cable）"));
         }
 
         tray.pump([&](TrayEvent e) {
@@ -5474,22 +5458,12 @@ int main(int argc, char** argv) {
                                       "这台机器的驱动会把环回一起静掉。"
                                       "已撤销静音，本次运行不再自动静音。");
                                 // 只写日志等于没说：用户看到的是「连上了没声音」，
-                                // 不会去翻日志。这里用气泡把原因和出路讲清楚，
-                                // 一次就够（本次运行只弹一次）。
+                                // 不会去翻日志。这里进 tooltip 常驻提示，
+                                // 一次就够（本次运行只加一次），不弹气泡。
                                 if (!muteAdviceShown) {
                                     muteAdviceShown = true;
-                                    const char* advice = i18n::tr(
-                                        "这台电脑在静音时无法采集声音，已自动恢复。"
-                                        "想让电脑自己不出声，请安装虚拟声卡（VB-Cable）。");
-                                    // 聚合气泡还没弹就并进去；刚弹过就不要再弹
-                                    // 第二个：冷却期内改写到 tooltip，悬停仍能看到。
-                                    const long long adviceMs = steadyNowMs();
-                                    if (!startupNotice.empty())
-                                        startupNotice.add(advice, adviceMs);
-                                    else if (autoBalloons.due(adviceMs))
-                                        tray.notify("AirPlay Bridge", advice);
-                                    else
-                                        tray.setTooltip(std::string("AirPlay Bridge - ") + advice);
+                                    tray.setAdvice("mute-nosignal", i18n::tr(
+                                        "驱动会随静音掐掉环回：已停止本机静音（可装 VB-Cable）"));
                                 }
                             }
                         }

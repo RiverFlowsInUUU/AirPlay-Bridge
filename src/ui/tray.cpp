@@ -11,6 +11,7 @@
 #include "tray.h"
 #include "darkmode.h"
 #include "modal_pump_state.h"
+#include "tray_advice.h"
 
 #include <windows.h>
 #include <shobjidl_core.h>   // SetCurrentProcessExplicitAppUserModelID
@@ -260,7 +261,9 @@ struct TrayIcon::Impl {
     bool connected = false;
     bool haveNid = false;   // 是否曾成功注册；TaskbarCreated 重挂失败时保留
     bool callbackActive = false;   // 正在派发托盘回调，吞掉期间新到的托盘点击
-    std::string tooltip;           // Explorer 重启时按当前状态重建 NID
+    std::string tooltip;           // 已合成的 tooltip（状态 + 常驻提示）
+    std::string tooltipBase;       // 调用方给的状态文本
+    TrayAdvice  advice;            // 未检测到声卡 / 静音等常驻提示
     // 防重入：菜单弹出时 TrackPopupMenu 自带模态消息循环，
     // 期间若又有右键消息进来会再弹一层，可能把正在跑的会话拆掉。
     bool menuOpen = false;
@@ -410,6 +413,7 @@ bool TrayIcon::create(const std::string& tooltip) {
     nid.hIcon = d_->current;
     copyWideTrunc(nid.szTip, 128, tooltip);
     d_->tooltip = tooltip;
+    d_->tooltipBase = tooltip;
 
     if (g_taskbarCreatedMsg == 0)
         g_taskbarCreatedMsg = RegisterWindowMessageW(L"TaskbarCreated");
@@ -440,13 +444,32 @@ bool TrayIcon::create(const std::string& tooltip) {
 
 void TrayIcon::setTooltip(const std::string& tooltip) {
     if (!valid()) return;
+    d_->tooltipBase = tooltip;
+    refreshTooltip_();
+}
+
+void TrayIcon::setAdvice(const std::string& key, const std::string& text) {
+    if (!valid()) return;
+    d_->advice.set(key, text);
+    refreshTooltip_();
+}
+
+void TrayIcon::clearAdvice(const std::string& key) {
+    if (!valid()) return;
+    d_->advice.clear(key);
+    refreshTooltip_();
+}
+
+void TrayIcon::refreshTooltip_() {
+    if (!valid()) return;
+    // szTip 上限 128 个宽字符；按码点预算合成，提示行不会被整段截掉。
+    d_->tooltip = d_->advice.appendTo(d_->tooltipBase, 128);
     NOTIFYICONDATAW nid{};
     nid.cbSize = sizeof(nid);
     nid.hWnd = d_->hwnd;
     nid.uID = ID_TRAY_ICON;
     nid.uFlags = NIF_TIP;
-    copyWideTrunc(nid.szTip, 128, tooltip);
-    d_->tooltip = tooltip;
+    copyWideTrunc(nid.szTip, 128, d_->tooltip);
     Shell_NotifyIconW(NIM_MODIFY, &nid);
 }
 
@@ -622,6 +645,8 @@ void TrayIcon::destroy() {
     d_->created = false;
     d_->callbackActive = false;
     d_->tooltip.clear();
+    d_->tooltipBase.clear();
+    d_->advice.clearAll();
 }
 
 } // namespace fxchain

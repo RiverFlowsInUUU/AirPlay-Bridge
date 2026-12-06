@@ -3,6 +3,20 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.80] - 2026-12-06
+
+**中文**
+
+### 修改
+
+- 启动时只弹「已连接」一条通知；未检测到声卡、静音相关等提示改为显示在托盘提示里，不再各弹一个气泡。
+
+**English**
+
+### Changed
+
+- Only the "connected" notification is shown at startup; sound-card and mute notices now appear in the tray tooltip instead of separate balloons.
+
 ## [1.5.79] - 2026-12-06
 
 **中文**

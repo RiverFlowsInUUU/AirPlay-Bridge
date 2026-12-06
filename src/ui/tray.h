@@ -56,6 +56,9 @@ public:
     bool create(const std::string& tooltip);
 
     void setTooltip(const std::string& tooltip);
+    // 附在 tooltip 状态后面的常驻提示（同 key 覆盖，可单独清除）。
+    void setAdvice(const std::string& key, const std::string& text);
+    void clearAdvice(const std::string& key);
     void setConnected(bool connected);   // 绿点 / 灰点
     void notify(const std::string& title, const std::string& text);
     void destroy();
@@ -98,6 +101,7 @@ public:
 private:
     struct Impl;
     Impl* d_ = nullptr;
+    void refreshTooltip_();
 };
 
 // RAII 包装：构造时接上心跳，析构时断开。任何 return / 异常路径都配平。
