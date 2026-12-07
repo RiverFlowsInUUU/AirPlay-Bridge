@@ -3,6 +3,20 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.86] - 2026-12-07
+
+**中文**
+
+### 修改
+
+- 日志轮转检查改为每 2 秒最多一次，启动与看门狗告警时不再每条日志都查一次文件状态；截断后立即重新测量，不会连续截断丢日志。
+
+**English**
+
+### Changed
+
+- Log rotation checks now run at most once every two seconds instead of on every line; after a truncation the state is re-measured immediately, so repeated truncation cannot drop entries.
+
 ## [1.5.85] - 2026-12-07
 
 **中文**

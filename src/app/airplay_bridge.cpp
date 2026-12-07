@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+﻿// SPDX-License-Identifier: Apache-2.0
 //
 // airplay_bridge -- 把 Windows 系统声音实时串流到 AirPlay 2 接收端（HomePod）。
 //
@@ -31,6 +31,7 @@
 #include "oneshot_args.h"
 #include "update_url.h"
 #include "loop_tick.h"
+#include "log_rotate.h"
 #include "capture_watchdog.h"
 #include "wasapi_capture.h"
 #include "resampler.h"
@@ -558,23 +559,38 @@ void logLine(const std::string& msg) {
     //   2) 超过 512KB -> 也截断重开（长时间挂机每 2 秒一条心跳，
     //      不限制会涨到几十 MB）。不用 remove：文件被查看器占用时 remove
     //      会失败，随后每条日志都重试同一个失败操作，文件继续无限增长。
+    //
+    // ★ 检查节流到每 2 秒一次：原来**每条日志**都做一次
+    //   GetFileAttributesEx（文件系统往返）。启动阶段一次能连写十几条，
+    //   看门狗卡住时每秒一条，全是白花的系统调用；而日志增长的粒度
+    //   远小于 2 秒，慢这两秒没有任何影响。
+    //
+    //   注意：一旦判定要截断，就**立刻作废缓存**（lastCheckMs=0）。否则
+    //   这个 true 会在 2 秒内被反复取用，这期间每条日志都用 "w" 打开 ——
+    //   等于边写边清，最后只剩一行。
+    static LogRotateGate rotateGate;
     bool resetLog = false;
     {
-        WIN32_FILE_ATTRIBUTE_DATA attr{};
-        if (GetFileAttributesExA(path.c_str(), GetFileExInfoStandard, &attr)) {
-            const ULONGLONG size = (ULONGLONG(attr.nFileSizeHigh) << 32) |
-                                   attr.nFileSizeLow;
-            // FILETIME -> 100ns 单位。30 天 = 30*24*3600*10^7
-            constexpr ULONGLONG k30Days = 30ULL * 24 * 3600 * 10000000ULL;
-            ULONGLONG lastWrite = (ULONGLONG(attr.ftLastWriteTime.dwHighDateTime) << 32) |
-                                  attr.ftLastWriteTime.dwLowDateTime;
-            FILETIME nowFt{};
-            GetSystemTimeAsFileTime(&nowFt);
-            const ULONGLONG now = (ULONGLONG(nowFt.dwHighDateTime) << 32) |
-                                  nowFt.dwLowDateTime;
-            const bool tooOld = (now > lastWrite) && (now - lastWrite > k30Days);
-            const bool tooBig = size > 512 * 1024;
-            resetLog = tooOld || tooBig;
+        const ULONGLONG nowMs = GetTickCount64();
+        if (rotateGate.due(nowMs)) {
+            bool needsReset = false;
+            WIN32_FILE_ATTRIBUTE_DATA attr{};
+            if (GetFileAttributesExA(path.c_str(), GetFileExInfoStandard, &attr)) {
+                const ULONGLONG size = (ULONGLONG(attr.nFileSizeHigh) << 32) |
+                                       attr.nFileSizeLow;
+                // FILETIME -> 100ns 单位。30 天 = 30*24*3600*10^7
+                constexpr ULONGLONG k30Days = 30ULL * 24 * 3600 * 10000000ULL;
+                ULONGLONG lastWrite = (ULONGLONG(attr.ftLastWriteTime.dwHighDateTime) << 32) |
+                                      attr.ftLastWriteTime.dwLowDateTime;
+                FILETIME nowFt{};
+                GetSystemTimeAsFileTime(&nowFt);
+                const ULONGLONG now = (ULONGLONG(nowFt.dwHighDateTime) << 32) |
+                                      nowFt.dwLowDateTime;
+                const bool tooOld = (now > lastWrite) && (now - lastWrite > k30Days);
+                const bool tooBig = size > 512 * 1024;
+                needsReset = tooOld || tooBig;
+            }
+            resetLog = rotateGate.settle(nowMs, needsReset);
         }
     }
     FILE* f = std::fopen(path.c_str(), resetLog ? "w" : "a");
