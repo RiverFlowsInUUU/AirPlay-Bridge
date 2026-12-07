@@ -3,6 +3,20 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.91] - 2026-12-07
+
+**中文**
+
+### 修改
+
+- 托盘提示内容没有变化时不再重复推送，减少重连抖动期间与资源管理器的跨进程调用。
+
+**English**
+
+### Changed
+
+- The tray tooltip is no longer re-pushed when its text is unchanged, cutting cross-process calls to Explorer during reconnect churn.
+
 ## [1.5.90] - 2026-12-07
 
 **中文**

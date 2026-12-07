@@ -107,4 +107,16 @@ private:
     std::vector<std::pair<std::string, std::string>> lines_;
 };
 
+// tooltip 是否需要真的推一次 Shell_NotifyIcon。
+//
+// 每次 NIM_MODIFY 都是一次到 Explorer 的跨进程调用。重连抖动时
+// onConnected/onStatus 会反复设成同样的文本，内容和当前已显示的一模一样，
+// 再推一次纯属浪费 —— 直接跳过。applied=false（还没成功推过）时必须推。
+inline bool tooltipNeedsPush(const std::string& next,
+                             const std::string& current,
+                             bool applied) {
+    if (!applied) return true;
+    return next != current;
+}
+
 } // namespace fxchain

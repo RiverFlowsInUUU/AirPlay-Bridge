@@ -77,6 +77,11 @@ int main() {
         check(got.size() <= 160, "emoji 截断后不超预算");
     }
 
+    // tooltip 推送去重：内容没变时不该再调 Shell_NotifyIcon（跨进程）。
+    check(tooltipNeedsPush("A", "A", false), "未成功推送过时必须推");
+    check(!tooltipNeedsPush("A", "A", true), "内容相同时跳过");
+    check(tooltipNeedsPush("A", "B", true), "内容变化时推送");
+
     std::printf("\n结果: %d/%d 通过，%d 失败\n",
                 checks - failures, checks, failures);
     return failures ? 1 : 0;

@@ -263,6 +263,7 @@ struct TrayIcon::Impl {
     bool callbackActive = false;   // 正在派发托盘回调，吞掉期间新到的托盘点击
     std::string tooltip;           // 已合成的 tooltip（状态 + 常驻提示）
     std::string tooltipBase;       // 调用方给的状态文本
+    bool        tooltipApplied = false;   // 上一次合成结果是否已推给 Explorer
     TrayAdvice  advice;            // 未检测到声卡 / 静音等常驻提示
     // 防重入：菜单弹出时 TrackPopupMenu 自带模态消息循环，
     // 期间若又有右键消息进来会再弹一层，可能把正在跑的会话拆掉。
@@ -291,7 +292,10 @@ struct TrayIcon::Impl {
                 nid.uCallbackMessage = WM_TRAY_CALLBACK;
                 nid.hIcon = self->current;
                 copyWideTrunc(nid.szTip, 128, self->tooltip);
-                if (Shell_NotifyIconW(NIM_ADD, &nid)) self->haveNid = true;
+                if (Shell_NotifyIconW(NIM_ADD, &nid)) {
+                    self->haveNid = true;
+                    self->tooltipApplied = true;   // 重建时 szTip 也带上了
+                }
             }
             return 0;
         }
@@ -439,6 +443,7 @@ bool TrayIcon::create(const std::string& tooltip) {
     // NIM_ADD 成功，记录本实例已注册；Explorer 重启时按当前状态重建。
     d_->haveNid = true;
     d_->created = true;
+    d_->tooltipApplied = true;   // NIM_ADD 已经把 szTip 顶上去了
     return true;
 }
 
@@ -462,15 +467,19 @@ void TrayIcon::clearAdvice(const std::string& key) {
 
 void TrayIcon::refreshTooltip_() {
     if (!valid()) return;
-    // szTip 上限 128 个宽字符；按码点预算合成，提示行不会被整段截掉。
-    d_->tooltip = d_->advice.appendTo(d_->tooltipBase, 128);
+    // szTip 上限 128 个宽字符；按码元预算合成，提示行不会被整段截掉。
+    const std::string next = d_->advice.appendTo(d_->tooltipBase, 128);
+    // 内容和已显示的一样就不再推 —— 每次 NIM_MODIFY 都是到 Explorer 的
+    // 跨进程调用，重连抖动时会白推很多次。
+    if (!tooltipNeedsPush(next, d_->tooltip, d_->tooltipApplied)) return;
+    d_->tooltip = next;
     NOTIFYICONDATAW nid{};
     nid.cbSize = sizeof(nid);
     nid.hWnd = d_->hwnd;
     nid.uID = ID_TRAY_ICON;
     nid.uFlags = NIF_TIP;
     copyWideTrunc(nid.szTip, 128, d_->tooltip);
-    Shell_NotifyIconW(NIM_MODIFY, &nid);
+    d_->tooltipApplied = Shell_NotifyIconW(NIM_MODIFY, &nid) != FALSE;
 }
 
 void TrayIcon::setConnected(bool connected) {
@@ -646,6 +655,7 @@ void TrayIcon::destroy() {
     d_->callbackActive = false;
     d_->tooltip.clear();
     d_->tooltipBase.clear();
+    d_->tooltipApplied = false;
     d_->advice.clearAll();
 }
 
