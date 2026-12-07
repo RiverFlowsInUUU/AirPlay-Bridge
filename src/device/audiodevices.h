@@ -104,10 +104,10 @@ inline void audioOut(const char* fmt, ...) {
 
 inline std::string audioDevName(IMMDevice* d) {
     ComPtr<IPropertyStore> ps;
-    if (FAILED(d->OpenPropertyStore(STGM_READ, &ps))) return "(?)";
+    if (FAILED(d->OpenPropertyStore(STGM_READ, &ps))) return "(未命名设备)";
     PROPVARIANT pv;
     PropVariantInit(&pv);
-    std::string out = "(?)";
+    std::string out = "(未命名设备)";
     if (SUCCEEDED(ps->GetValue(PKEY_Device_FriendlyName, &pv)) && pv.vt == VT_LPWSTR) {
         char b[512] = {};
         WideCharToMultiByte(CP_UTF8, 0, pv.pwszVal, -1, b, 511, nullptr, nullptr);

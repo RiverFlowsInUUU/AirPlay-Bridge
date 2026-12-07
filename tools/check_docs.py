@@ -948,6 +948,64 @@ if _cfg_h and _readme_zh:
 else:
     fail("README 默认值", "读不到 config_store.h 或 README.zh-CN.md")
 
+# ㉘ README 的档位列表必须与代码里的档位数组一致。
+#
+#   延迟/音量档位是「改了代码但忘了改文档」的高发区：README 表格看起来
+#   像规格说明，用户会照着它判断「我能不能调到 130」，而代码才是真值。
+#   两边都是可解析的结构（代码是 `{ 130, "…" }`，README 是 `130 / 150 / …`），
+#   直接比数值列表，比人工对照可靠。
+def _levels_from_cpp(src, array_name):
+    i = src.find(array_name + "[] = {")
+    if i < 0:
+        return []
+    j = src.find("};", i)
+    if j < 0:
+        return []
+    out = []
+    for line in src[i:j].splitlines():
+        m = re.match(r"\s*\{\s*(\d+)\s*,", line)
+        if m:
+            out.append(int(m.group(1)))
+    return out
+
+
+def _levels_from_readme(md, row_label):
+    for line in md.splitlines():
+        if line.startswith("| " + row_label + " |"):
+            cols = [c.strip() for c in line.strip().strip("|").split("|")]
+            if len(cols) < 2:
+                return None
+            cells = [c.replace("*", "").strip() for c in cols[1].split("/")]
+            out = []
+            for c in cells:
+                c = c.replace("ms", "").replace("%", "").strip()
+                if c in ("静音", "Off", ""):
+                    out.append(0)
+                elif re.fullmatch(r"\d+", c):
+                    out.append(int(c))
+                else:
+                    return None
+            return out
+    return None
+
+
+_bridge = read("src/app/airplay_bridge.cpp") or ""
+_lat_code = _levels_from_cpp(_bridge, "kLatencyLevels")
+_vol_code = _levels_from_cpp(_bridge, "kVolumeLevels")
+_lat_doc = _levels_from_readme(_readme_zh, "延迟")
+_vol_doc = _levels_from_readme(_readme_zh, "音量")
+_level_problems = []
+if _lat_code and _lat_doc != _lat_code:
+    _level_problems.append("延迟档位 README=%s 代码=%s" % (_lat_doc, _lat_code))
+if _vol_code and _vol_doc != _vol_code:
+    _level_problems.append("音量档位 README=%s 代码=%s" % (_vol_doc, _vol_code))
+if _level_problems:
+    for _p in _level_problems:
+        fail("README 档位一致", _p + "（改档位后记得同步 README 表格）")
+else:
+    ok("README 档位一致",
+       "延迟 %s / 音量 %s 与代码一致" % (_lat_code, _vol_code))
+
 # ---------------------------------------------------------------- 输出
 
 print("")

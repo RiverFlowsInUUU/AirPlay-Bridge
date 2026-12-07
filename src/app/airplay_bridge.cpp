@@ -3471,7 +3471,9 @@ struct Session {
                     "，最低水位 " + lowText +
                     // 见底轮数单独给：最低水位只记「多低」，不记「多频繁」；
                     // 偶发一次见底和持续贴着 0 走是两种完全不同的病。
-                    "，见底 " + std::to_string(sessionEmptyTicks) + " 次" +
+                    // 见底**时长**比「多少轮」直观：轮数是 8ms 节拍的内部单位，
+                    // 用户看到「见底 375 次」根本判断不出严重程度。
+                    "，见底 " + std::to_string(sessionEmptyTicks * 8) + " ms" +
                     "，原因 " + why);
         }
         cleanupState.reset();
@@ -4104,7 +4106,10 @@ int main(int argc, char** argv) {
     logLine("已加载设置: 音量 " + std::to_string(cfg.volume) + "%，延迟 " +
             std::to_string(cfg.latencyMs) + " ms" +
             "，音质 " + qualityLevelName(cfg.qualityLevel) +
-            (cfg.lastDeviceName.empty() ? "" : ("，设备 " + cfg.lastDeviceName)));
+            (cfg.lastDeviceName.empty() ? "" : ("，设备 " + cfg.lastDeviceName)) +
+            // 采集端点是否被指定：排查「采的是哪个设备」时，
+            // 先确认配置里到底有没有这一项，比去翻 json 快。
+            (getCaptureDeviceId().empty() ? "" : "，采集端点已指定"));
 
     // ---- 一次性命令 ----
     if (wantAudioDevices || !setDefaultArg.empty()) {
@@ -4168,6 +4173,13 @@ int main(int argc, char** argv) {
             // 协议版本也打出来：AirPlay 1 与 2 的握手路径不同，
             // 「同一台设备换个固件就连不上」时这是第一个要确认的差异。
             if (d.isAirPlay2) tail = tail.empty() ? "AP2" : ("AP2  " + tail);
+            // deviceId 前 8 位：一台设备同时有有线 + WiFi 时会有两条同名条目
+            // （同一台机器、两个地址），菜单里靠 IP 区分，这里再给一段 id，
+            // 复制给别人看时能确认「说的是不是同一台」。
+            if (!d.deviceId.empty()) {
+                if (!tail.empty()) tail += "  ";
+                tail += "id=" + d.deviceId.substr(0, 8);
+            }
             // 端口一并显示 —— 默认 7000 之外的值往往意味着接收端被改过配置，
             // 而这正是「扫到了却连不上」的常见原因。
             std::string hostPort = d.host;

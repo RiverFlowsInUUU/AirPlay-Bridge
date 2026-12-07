@@ -3,6 +3,26 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.109] - 2026-12-07
+
+**中文**
+
+### 修改
+
+- 会话摘要里的缓冲见底改为毫秒时长，不再是难以判断的轮数。
+- `--list` 补设备标识前 8 位，便于区分同名设备。
+- 未命名音频设备的占位文案统一为「(未命名设备)」。
+- 启动日志的「已加载设置」会标明采集端点是否被指定。
+
+**English**
+
+### Changed
+
+- Buffer underruns in the end-of-session summary are reported in milliseconds rather than internal tick counts.
+- `--list` shows the first eight characters of each device identifier, making same-named devices distinguishable.
+- Unnamed audio devices consistently show as "(unnamed)".
+- The startup "settings loaded" log line states whether a capture endpoint is configured.
+
 ## [1.5.108] - 2026-12-07
 
 **中文**
