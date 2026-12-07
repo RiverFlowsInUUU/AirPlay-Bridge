@@ -125,24 +125,46 @@ HICON makeDotIcon(bool connected) {
 
 } // namespace
 
+// 取窗口所在显示器的 DPI。
+//
+// Win10 1607+ 有 GetDpiForWindow，老系统没有 —— 动态取，取不到回退到
+// 系统 DPI（GetDeviceCaps）。回退值也够用：托盘窗口通常在主屏上。
+static int windowDpi(HWND hwnd) {
+    using Fn = UINT(WINAPI*)(HWND);
+    static Fn fn = reinterpret_cast<Fn>(
+        GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetDpiForWindow"));
+    if (fn && hwnd) {
+        const UINT d = fn(hwnd);
+        if (d >= 72) return static_cast<int>(d);
+    }
+    HDC dc = GetDC(nullptr);
+    const int d = dc ? GetDeviceCaps(dc, LOGPIXELSY) : 96;
+    if (dc) ReleaseDC(nullptr, dc);
+    return d >= 72 ? d : 96;
+}
+
 // 生成菜单项用的圆点位图。
 // 用传统单色位图（1bpp）而不是 32 位 DIB —— 后者 SetMenuItemBitmaps
 // 在某些 Windows 版本上不生效；单色位图是系统自己画对号用的格式，最稳。
 // kind: 1 = 已连接（实心圆），2 = 未连接（空心圆）
-HBITMAP makeDotBitmap(int kind) {
-    const int SZ = 13;   // 菜单图标区的常用尺寸
+// sz:   直径（像素）。**按 DPI 传** —— 固定 13px 在 150%/200% 缩放下
+//       会明显偏小（菜单行高已经放大，圆点还是 13px 看着像个小痣）。
+HBITMAP makeDotBitmap(int kind, int sz) {
+    if (sz < 9) sz = 9;
+    if (sz > 48) sz = 48;   // 缓冲上限，见下
 
     // 单色位图：每个像素 1 bit，1 = 用前景色画（黑色），0 = 不画
-    // 行按 16 位对齐（每行 2 字节）
-    const int stride = ((SZ + 15) / 16) * 2;
-    BYTE bits[4 * 16] = {};
+    // 行按 16 位对齐（每行 2 字节的整数倍）
+    const int stride = ((sz + 15) / 16) * 2;
+    BYTE bits[6 * 48] = {};   // 最大 48px：stride ≤ 6，6*48 = 288B
 
-    const float cx = (SZ - 1) / 2.0f, cy = (SZ - 1) / 2.0f;
-    const float rOuter = (SZ - 1) / 2.0f - 0.5f;
-    const float rInner = rOuter - 2.0f;   // 空心圆的内径
+    const float cx = (sz - 1) / 2.0f, cy = (sz - 1) / 2.0f;
+    const float rOuter = (sz - 1) / 2.0f - 0.5f;
+    // 空心圆的内径按比例给，固定 2px 在放大后几乎看不出是空心
+    const float rInner = rOuter * 0.62f;
 
-    for (int y = 0; y < SZ; ++y) {
-        for (int x = 0; x < SZ; ++x) {
+    for (int y = 0; y < sz; ++y) {
+        for (int x = 0; x < sz; ++x) {
             const float dx = x - cx, dy = y - cy;
             const float d = std::sqrt(dx * dx + dy * dy);
             bool on = false;
@@ -158,7 +180,7 @@ HBITMAP makeDotBitmap(int kind) {
         }
     }
 
-    return CreateBitmap(SZ, SZ, 1, 1, bits);
+    return CreateBitmap(sz, sz, 1, 1, bits);
 }
 
 // 递归建菜单。返回建好的 HMENU。
@@ -191,7 +213,8 @@ void copyWideTrunc(wchar_t* dst, size_t dstChars, const std::string& s) {
 }
 
 static HMENU buildMenuTree(const std::vector<TrayMenuItem>& menu,
-                           HBITMAP* dotGreen, HBITMAP* dotGray) {
+                           HBITMAP* dotGreen, HBITMAP* dotGray,
+                           int dotSize) {
     HMENU hmenu = CreatePopupMenu();
     if (!hmenu) return nullptr;
 
@@ -207,7 +230,7 @@ static HMENU buildMenuTree(const std::vector<TrayMenuItem>& menu,
         copyWideTrunc(wbuf, 256, item.label);
 
         if (!item.children.empty()) {
-            HMENU hsub = buildMenuTree(item.children, dotGreen, dotGray);
+            HMENU hsub = buildMenuTree(item.children, dotGreen, dotGray, dotSize);
             // CreatePopupMenu 失败时返回 nullptr（递归入口已经检查过一次）。
             // 不判空就会把一个空句柄当 HMENU 挂上去 —— 该项无法展开，
             // 严重时整个菜单行为异常。跳过这一项更安全。
@@ -227,7 +250,7 @@ static HMENU buildMenuTree(const std::vector<TrayMenuItem>& menu,
         // 状态点：按位置挂位图（同一 id 的多项也能各自挂上）
         if (item.dot != 0 && dotGreen && dotGray) {
             HBITMAP* slot = (item.dot == 1) ? dotGreen : dotGray;
-            if (*slot == nullptr) *slot = makeDotBitmap(item.dot);
+            if (*slot == nullptr) *slot = makeDotBitmap(item.dot, dotSize);
             if (*slot)
                 SetMenuItemBitmaps(hmenu, posIndex, MF_BYPOSITION, *slot, *slot);
         }
@@ -254,6 +277,7 @@ struct TrayIcon::Impl {
     HWND hwnd = nullptr;
     HBITMAP dotGreen = nullptr;   // 菜单里的绿点（已连接）
     HBITMAP dotGray  = nullptr;   // 菜单里的灰点（未连接）
+    int     dotSize  = 0;         // 生成这两个位图时用的直径（DPI 变了要重建）
     HICON iconConnected = nullptr;
     HICON iconIdle = nullptr;
     HICON current = nullptr;
@@ -553,7 +577,17 @@ void TrayIcon::showMenu(const std::vector<TrayMenuItem>& menu,
     if (d_->menuOpen) return;   // 已经在弹菜单了，忽略这一次
     d_->menuOpen = true;
 
-    HMENU hmenu = buildMenuTree(menu, &d_->dotGreen, &d_->dotGray);
+    // 圆点尺寸跟随 DPI：菜单行高会随缩放变大，圆点若仍固定 13px 就显得又小又糊。
+    // 尺寸变了就重建位图（SetMenuItemBitmaps 用的是位图句柄，旧尺寸会一直沿用）。
+    const int dpi = windowDpi(d_->hwnd);
+    const int dotSize = MulDiv(13, dpi, 96);
+    if (dotSize != d_->dotSize) {
+        if (d_->dotGreen) { DeleteObject(d_->dotGreen); d_->dotGreen = nullptr; }
+        if (d_->dotGray)  { DeleteObject(d_->dotGray);  d_->dotGray  = nullptr; }
+        d_->dotSize = dotSize;
+    }
+
+    HMENU hmenu = buildMenuTree(menu, &d_->dotGreen, &d_->dotGray, dotSize);
     if (!hmenu) {
         d_->menuOpen = false;
         return;

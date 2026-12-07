@@ -54,6 +54,34 @@ docs/        本套文档
 | `src/icons/` | 图标资源与 `bridge.rc` |
 | `tools/gen_icons.py` | 由一张源图生成全部图标（**直接写 `src/icons/`**） |
 
+### 小工具头（纯逻辑，几乎都能单测）
+
+主表只列「一个模块一件事」的大件；下面这些是抽出来单独可测的小件，
+每个文件头注释里写了「为什么会有它」。改它们之前先看那段。
+
+| 文件 | 一句话职责 |
+|---|---|
+| `src/app/version.h` | 版本号比较（按段数字比，不能字符串比） |
+| `src/app/oneshot_args.h` | 一次性命令行参数的判定（不受路径子串干扰） |
+| `src/app/tooltip_text.h` | 托盘提示拼装与 UTF-8 边界安全截断 |
+| `src/app/peak_window.h` | 静音判定的峰值窗口（按时间窗收，丢弃乱序 token） |
+| `src/app/cleanup_state.h` | 收尾请求的状态机（pending / 快速回滚） |
+| `src/app/loop_tick.h` | 主循环节拍（推流 8ms / 空闲 20ms） |
+| `src/app/log_rotate.h` | 日志轮转检查的节流闸（含「截断后作废缓存」） |
+| `src/app/log_stamp.h` | 日志行首时间戳（定宽带日期） |
+| `src/app/duration_text.h` | 毫秒 → 人类可读时长（秒/分/时三段） |
+| `src/app/update_url.h` | GitHub 发布页重定向解析 |
+| `src/audio/run_gate.*` | 运行闸：防止重复 start/stop 与并发收尾 |
+| `src/audio/drain_gate.*` | 断开时「等管道排空」的判定 |
+| `src/audio/endpoint_status.*` | 端点状态轮询（拔出/禁用检测） |
+| `src/audio/capture_health.h` | 采集失败分类（启动失败 vs 运行中失效） |
+| `src/audio/capture_watchdog.h` | 采集看门狗（同一故障只触发一次） |
+| `src/audio/capture_queue.h` | 采集队列（按代际切分、队首 O(1) 回收） |
+| `src/device/mdns_records.h` | mDNS 记录累积与 owner 过滤 |
+| `src/device/discovery_timing.h` | 扫描时间片计算 |
+| `src/ui/modal_pump_state.h` | 模态心跳的 timer/depth 配平 |
+| `src/ui/tray_advice.h` | 托盘常驻提示（≤3 条、FIFO 淘汰、码元预算） |
+
 ## 数据流
 
 ```

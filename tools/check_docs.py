@@ -1255,6 +1255,32 @@ else:
        "%d 个提示都有清除路径（%s）"
        % (len(_advise_set), " ".join(sorted(_advise_set))))
 
+# ㊸ ARCHITECTURE 的模块表要覆盖 src/ 下的每个源文件。
+#
+#   接手项目的人第一眼看的就是这张表；表里没有的文件，等于「不存在」。
+#   实际查过一次：20 个源文件不在表里（都是抽出来可单测的小头文件），
+#   于是「为什么会有 log_stamp.h」这种问题只能靠翻代码。
+#   判据放得很松：只要文档里出现过文件名（不含扩展名）就算覆盖 ——
+#   这里要的是「有没有被提到」，不是排版是否完美。
+_arch_md = read("docs/ARCHITECTURE.md") or ""
+_missing_in_arch = []
+for _root, _dirs, _files in os.walk(os.path.join(ROOT, "src")):
+    for _f in sorted(_files):
+        if not _f.endswith((".h", ".cpp")):
+            continue
+        if _f.endswith("_test.cpp") or _f.endswith(".rc"):
+            continue
+        _stem = os.path.splitext(_f)[0]
+        if _stem not in _arch_md:
+            _missing_in_arch.append(_f)
+if _missing_in_arch:
+    for _f in _missing_in_arch[:10]:
+        fail("架构文档覆盖", "%s 没在 ARCHITECTURE.md 里出现" % _f)
+    if len(_missing_in_arch) > 10:
+        fail("架构文档覆盖", "…另有 %d 个文件未收录" % (len(_missing_in_arch) - 10))
+else:
+    ok("架构文档覆盖", "src/ 下全部源文件都在模块表里出现")
+
 # ---------------------------------------------------------------- 输出
 
 print("")

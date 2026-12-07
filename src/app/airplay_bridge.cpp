@@ -4202,7 +4202,9 @@ int main(int argc, char** argv) {
         return ok ? 0 : 1;
     }
     if (wantList) {
-        std::printf("扫描中...\n");
+        // 用 audioOut 而不是 printf：它会同时写一份到 audio-devices.log，
+        // 从没有控制台的父进程拉起时（双击、计划任务）也能看到结果。
+        audioOut("扫描中...\n");
         // 扫描耗时一起报：用户说「扫描很慢」时，第一个要确认的是
         // 到底慢在扫描（网段/接收端）还是慢在后面的握手。
         const ULONGLONG listT0 = GetTickCount64();
@@ -4210,28 +4212,28 @@ int main(int argc, char** argv) {
         const ULONGLONG listScanMs = GetTickCount64() - listT0;
         auto devs = filterDevices(all, cfg);
         if (devs.empty()) {
-            std::printf("没有发现设备（扫描耗时 %llu ms）。\n",
+            audioOut("没有发现设备（扫描耗时 %llu ms）。\n",
                         static_cast<unsigned long long>(listScanMs));
             // 空白结论最容易让人以为程序坏了 —— 给一句能往下走的提示。
             // 排查顺序有讲究：网段不通和「被隐藏」是两种完全不同的原因，
             // 后者在菜单里点两下就能确认，所以放前面。
-            std::printf("  请确认：接收端与电脑在同一网段；"
+            audioOut("  请确认：接收端与电脑在同一网段；"
                         "若只是被菜单里的「隐藏设备」过滤掉了，"
                         "在「设备 › 隐藏设备」里能看到并恢复。\n");
             // 另一条常被忽略的分支：网段通、但本机没有可用的输出端点
             // （采不到声音也就谈不上推流）—— 指向能直接回答的那条命令。
-            std::printf("  也可运行 --audio-devices 查看本机音频端点与虚拟声卡状态。\n");
+            audioOut("  也可运行 --audio-devices 查看本机音频端点与虚拟声卡状态。\n");
         } else {
             // 先给总数：用户贴这段给别人看时，「一共几台」是第一眼要的信息，
             // 数行数容易漏（尤其被隐藏设备过滤过之后）。
-            std::printf("共 %zu 台设备（扫描耗时 %llu ms）：\n", devs.size(),
+            audioOut("共 %zu 台设备（扫描耗时 %llu ms）：\n", devs.size(),
                         static_cast<unsigned long long>(listScanMs));
             // 过滤提示：这里用的是 filterDevices 的结果，被「隐藏设备」挡掉的
             // 不会出现。不写这一句时，用户会觉得「明明扫到了却不在列表里」。
             // 说「配置里隐藏了 N 台」而不是「过滤掉 N 台」：隐藏列表记的是
             // deviceId，被隐藏的那台此刻未必在网段内，说成「过滤掉」会虚报。
             if (!cfg.ignoredDeviceIds.empty()) {
-                std::printf("  （配置里隐藏了 %zu 台设备，不在上面的列表里）\n",
+                audioOut("  （配置里隐藏了 %zu 台设备，不在上面的列表里）\n",
                             cfg.ignoredDeviceIds.size());
             }
         }
@@ -4259,17 +4261,17 @@ int main(int argc, char** argv) {
             if (d.port > 0) hostPort += ":" + std::to_string(d.port);
             // 用间隔号分隔而不是补空格对齐：中文设备名按字节补格永远对不齐，
             // 而「名称 · 地址 · 固件」读起来也不比表格差。
-            std::printf("  %s  ·  %s%s%s\n", deviceLabel(d).c_str(), hostPort.c_str(),
+            audioOut("  %s  ·  %s%s%s\n", deviceLabel(d).c_str(), hostPort.c_str(),
                         tail.empty() ? "" : "  ·  ", tail.c_str());
         }
         if (!devs.empty()) {
             // 诊断闭环：扫到了但连不上时，下一步该做什么。
-            std::printf("  提示：某个设备连不上时，可用 --host <地址> 直连测试（跳过扫描）。\n");
+            audioOut("  提示：某个设备连不上时，可用 --host <地址> 直连测试（跳过扫描）。\n");
         }
         // 本机在接收端眼里的身份（前 8 位）。两台电脑互相顶掉时，
         // 对比两边这一行就能确认是不是同一个身份在抢。
         if (!g_deviceId.empty()) {
-            std::printf("本机标识: %s\n", g_deviceId.substr(0, 8).c_str());
+            audioOut("本机标识: %s\n", g_deviceId.substr(0, 8).c_str());
         }
         CoUninitialize();
         return 0;

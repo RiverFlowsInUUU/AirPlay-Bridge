@@ -3,6 +3,22 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.120] - 2026-12-08
+
+**中文**
+
+### 修改
+
+- 托盘菜单里的状态圆点按屏幕缩放生成，高分屏下不再显得又小又糊。
+- `--list` 的输出同时写入诊断日志，从没有控制台的父进程启动时也能看到结果。
+
+**English**
+
+### Changed
+
+- The tray menu status dots scale with the display, so they no longer look tiny and blurry on high-DPI screens.
+- `--list` output is also written to the diagnostics log, so it is visible when started from a parent process without a console.
+
 ## [1.5.119] - 2026-12-07
 
 **中文**
