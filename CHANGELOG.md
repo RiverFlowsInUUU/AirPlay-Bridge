@@ -3,6 +3,20 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.121] - 2026-12-08
+
+**中文**
+
+### 修改
+
+- 日志里多行文案的续行会对齐到时间戳之后，翻日志时不再有「不知归属的几行」。
+
+**English**
+
+### Changed
+
+- Continuation lines of multi-line log messages are indented under the timestamp, so no log line is left without context.
+
 ## [1.5.120] - 2026-12-08
 
 **中文**

@@ -623,10 +623,24 @@ void logLine(const std::string& msg) {
     SYSTEMTIME st{};
     GetLocalTime(&st);
     // 行首带日期（见 log_stamp.h）：日志跨天是常态，只有时分秒对不上号。
+    //
+    // ★ 多行文案（防火墙诊断那种 5 行的）必须让续行对齐到时间戳之后。
+    //   否则日志里会出现几行「没有时间戳」的文字，翻日志时无法判断它属于
+    //   哪一条、发生在什么时候 —— 这正是 onStatus 那条路径早就处理过的坑
+    //   （那边把换行换成空格），但 logLine 直接调用时没兜住。
+    //   缩进宽度 = 时间戳 19 字符 + 2 空格 = 21。
+    std::string body = msg;
+    if (body.find('\n') != std::string::npos) {
+        const std::string indent(21, ' ');
+        for (size_t p = body.find('\n'); p != std::string::npos;
+             p = body.find('\n', p + 1 + indent.size())) {
+            body.insert(p + 1, indent);
+        }
+    }
     std::fprintf(f, "%s  %s\n",
                  logStampText(st.wYear, st.wMonth, st.wDay,
                               st.wHour, st.wMinute, st.wSecond).c_str(),
-                 msg.c_str());
+                 body.c_str());
     std::fclose(f);
 }
 
@@ -3480,7 +3494,7 @@ struct Session {
                 "，丢帧 " + dropText +
                 "，削波 " + std::to_string(clipped) + " 次" +
                 "，最低水位 " + lowText +
-                "，见底 " + std::to_string(sessionEmptyTicks * 8) + " ms" +
+                "，见底 " + std::to_string(sessionEmptyTicks * LoopTick::kStreamingMs) + " ms" +
                 "，原因 " + why;
             logLine(summary);
             // 命令行模式没有托盘：用户既看不到 tooltip，也不会去翻
