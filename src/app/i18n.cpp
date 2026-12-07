@@ -33,7 +33,7 @@ const Entry kEntries[] = {
     // ── 托盘菜单：连接 / 状态 ──
     {"断开", "Disconnect"},
     {"连接", "Connect"},
-    {"连接中...", "Connecting..."},
+    {"连接中…", "Connecting..."},
     {"已连接", "Connected"},
     {"未连接", "Not connected"},
     {"尚未扫描到设备", "No devices found yet"},
@@ -57,7 +57,7 @@ const Entry kEntries[] = {
     {"延迟", "Latency"},
     {"音量", "Volume"},
     {"音质", "Quality"},
-    {"自定义（滑块）...", "Custom (slider)..."},
+    {"自定义（滑块）…", "Custom (slider)..."},
     {"静音", "Mute"},
 
     // ── 托盘菜单：更多设置 ──
@@ -234,10 +234,9 @@ const Entry kEntries[] = {
     // ── 滑块窗口：按钮 / 单位 ──
     {"取消", "Cancel"},
     {"应用", "Apply"},
-    // ── 菜单状态行与父项标题（带尾随空格的按原样收录）──
-    {"音质  ", "Quality  "},
-    {"无声音时待机  ", "Standby when silent  "},
-    {"无声音时待机  关闭", "Standby when silent  Off"},
+    // ── 菜单状态行与父项标题 ──
+    // 父项标题一律「名称 + 两个空格 + 当前值」，由代码拼接；
+    // 不再为带尾随空格的整串单独建词条 —— 那种 key 逐字敏感、极易漏改。
     {"（直通）", "(passthrough)"},
     {"（本机重采样，品质 ", "(resampled on this PC, quality "},
     {"）", ")"},

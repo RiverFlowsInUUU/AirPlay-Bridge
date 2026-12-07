@@ -295,6 +295,8 @@ struct UpdateResult {
     UpdateState state = UpdateState::Failed;
     std::string tag;
     std::string url;
+    // 失败或回退的原因（写日志用）。空 = 没有额外说明。
+    std::string why;
 };
 struct UpdateChannel {
     std::mutex       mutex;
@@ -363,7 +365,10 @@ std::string fetchLatestTagViaRedirect() {
 }
 
 // 拉一次最新 release。成功返回 true，结果填进 tag / url。
-bool fetchLatestRelease(std::string& tag, std::string& url) {
+// why 非空时带回失败或回退的原因（供调用方写日志 —— 本函数在 logLine
+// 定义之前，不能自己打日志）。
+bool fetchLatestRelease(std::string& tag, std::string& url,
+                        std::string* why = nullptr) {
     HINTERNET hS = WinHttpOpen(L"AirPlayBridge/" L"" APP_VERSION,
                                WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                                WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
@@ -374,6 +379,8 @@ bool fetchLatestRelease(std::string& tag, std::string& url) {
 
     bool ok = false;
     std::string body;
+    DWORD apiStatus = 0;      // 0 = 没走到响应；否则是真实 HTTP 状态码
+    bool redirected = false;  // 是否走了 releases/latest 回退
     HINTERNET hC = WinHttpConnect(hS, L"api.github.com",
                                   INTERNET_DEFAULT_HTTPS_PORT, 0);
     if (hC) {
@@ -399,6 +406,7 @@ bool fetchLatestRelease(std::string& tag, std::string& url) {
                     WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                     WINHTTP_HEADER_NAME_BY_INDEX, &code, &len,
                     WINHTTP_NO_HEADER_INDEX);
+                apiStatus = code;
                 if (code == 200) {
                     char buf[4096];
                     DWORD got = 0;
@@ -423,6 +431,18 @@ bool fetchLatestRelease(std::string& tag, std::string& url) {
         // 只拿到 tag，再拼发布页。
         tag = fetchLatestTagViaRedirect();
         url = releasePageUrl(tag);
+        redirected = !tag.empty();
+        // 失败时把原因带回给调用方 —— 用户反馈「每次点都失败」时，
+        // 日志里必须能看出是限流、断网还是接口改了，否则只能靠猜。
+        if (!redirected && why) {
+            *why = apiStatus == 0
+                       ? "网络不可达或请求被拦截"
+                       : ("HTTP " + std::to_string(apiStatus) +
+                          "（API 与发布页重定向均未取到版本）");
+        } else if (redirected && apiStatus != 0 && apiStatus != 200 && why) {
+            *why = "API 返回 HTTP " + std::to_string(apiStatus) +
+                   "，已改用发布页重定向";
+        }
     }
     return !tag.empty();
 }
@@ -2481,7 +2501,9 @@ bool restoreLegacyDefaultRenderRoles(const std::string& originalName, bool fast 
 std::string deviceMenuLabel(const AirPlayDevice& d) {
     const std::string name = deviceLabel(d);
     if (d.host.empty()) return name;
-    return name + "  [" + d.host + "]";
+    // 名字与地址用间隔号分隔，和「关于」窗口同一套排版；
+    // 方括号在菜单里看着像复选框残影，去掉更干净。
+    return name + "  ·  " + d.host;
 }
 
 // ---- 命令行模式的选择 ----
@@ -3934,10 +3956,10 @@ int main(int argc, char** argv) {
     g_captureDevices = listRenderDevicesWithId();
 
     // 把加载到的设置写进日志 —— 用户能确认"上次调的值记住了"。
-    logLine("已加载设置: 音量 " + std::to_string(cfg.volume) + "%" +
-            ", 延迟 " + std::to_string(cfg.latencyMs) + "ms" +
-            ", 音质 " + qualityLevelName(cfg.qualityLevel) +
-            (cfg.lastDeviceName.empty() ? "" : (", 设备 " + cfg.lastDeviceName)));
+    logLine("已加载设置: 音量 " + std::to_string(cfg.volume) + "%，延迟 " +
+            std::to_string(cfg.latencyMs) + " ms" +
+            "，音质 " + qualityLevelName(cfg.qualityLevel) +
+            (cfg.lastDeviceName.empty() ? "" : ("，设备 " + cfg.lastDeviceName)));
 
     // ---- 一次性命令 ----
     if (wantAudioDevices || !setDefaultArg.empty()) {
@@ -4447,7 +4469,7 @@ int main(int argc, char** argv) {
                     // 托盘提示里做了这个去重，菜单没有（两行同一个 IP）。
                     line3 = (sess.deviceName.empty()) ? std::string() : sess.host;
                 } else if (sess.running.load()) {
-                    line1 = i18n::tr("连接中...");
+                    line1 = i18n::tr("连接中…");
                 } else {
                     line1 = i18n::tr("未连接");
                 }
@@ -4603,7 +4625,7 @@ int main(int argc, char** argv) {
             {
                 TrayMenuItem it;
                 it.id = MENU_LATENCY;   // 父项本身不可点，但保留 id 便于识别
-                it.label = std::string(i18n::tr("延迟")) + "  " + std::to_string(cfg.latencyMs) + "ms";
+                it.label = std::string(i18n::tr("延迟")) + "  " + std::to_string(cfg.latencyMs) + " ms";
                 for (int i = 0; i < kLatencyLevelCount; ++i) {
                     it.children.push_back({i18n::tr(kLatencyLevels[i].label),
                                            kLatencyMenuBase + i,
@@ -4616,7 +4638,7 @@ int main(int argc, char** argv) {
                 bool latencyCustom = true;
                 for (int i = 0; i < kLatencyLevelCount; ++i)
                     if (cfg.latencyMs == kLatencyLevels[i].ms) latencyCustom = false;
-                it.children.push_back({i18n::tr("自定义（滑块）..."), MENU_LATENCY_CUSTOM,
+                it.children.push_back({i18n::tr("自定义（滑块）…"), MENU_LATENCY_CUSTOM,
                                        true, false, latencyCustom});
                 menu.push_back(std::move(it));
             }
@@ -4638,7 +4660,7 @@ int main(int argc, char** argv) {
                 bool volumeCustom = true;
                 for (int i = 0; i < kVolumeLevelCount; ++i)
                     if (cfg.volume == kVolumeLevels[i].pct) volumeCustom = false;
-                it.children.push_back({i18n::tr("自定义（滑块）..."), MENU_VOLUME_CUSTOM,
+                it.children.push_back({i18n::tr("自定义（滑块）…"), MENU_VOLUME_CUSTOM,
                                        true, false, volumeCustom});
                 menu.push_back(std::move(it));
             }
@@ -4647,7 +4669,7 @@ int main(int argc, char** argv) {
             {
                 TrayMenuItem it;
                 it.id = MENU_QUALITY;
-                it.label = std::string(i18n::tr("音质  ")) + qualityLevelName(cfg.qualityLevel);
+                it.label = std::string(i18n::tr("音质")) + "  " + qualityLevelName(cfg.qualityLevel);
                 for (int i = 0; i < kQualityLevelCount; ++i) {
                     it.children.push_back({i18n::tr(kQualityLevels[i].label),
                                            kQualityMenuBase + i,
@@ -4660,7 +4682,7 @@ int main(int argc, char** argv) {
                 bool qualityCustom = true;
                 for (int i = 0; i < kQualityLevelCount; ++i)
                     if (cfg.qualityLevel == kQualityLevels[i].value) qualityCustom = false;
-                it.children.push_back({i18n::tr("自定义（滑块）..."), MENU_QUALITY_CUSTOM,
+                it.children.push_back({i18n::tr("自定义（滑块）…"), MENU_QUALITY_CUSTOM,
                                        true, false, qualityCustom});
                 menu.push_back(std::move(it));
             }
@@ -4684,9 +4706,10 @@ int main(int argc, char** argv) {
                 it.id = MENU_STANDBY;   // 父项本身不可点，但保留 id 便于识别
                 const bool sbOn = standbyActiveConfig(cfg);
                 it.label = sbOn
-                               ? (std::string(i18n::tr("无声音时待机  ")) +
+                               ? (std::string(i18n::tr("无声音时待机")) + "  " +
                                   tenthsToSecsText(cfg.standbyTenths))
-                               : std::string(i18n::tr("无声音时待机  关闭"));
+                               : (std::string(i18n::tr("无声音时待机")) + "  " +
+                                  i18n::tr("关闭"));
                 bool standbyCustom = true;
                 for (int i = 0; i < kStandbyLevelCount; ++i) {
                     const bool on = sbOn &&
@@ -4699,7 +4722,7 @@ int main(int argc, char** argv) {
                 it.children.push_back({"", 0, true, true, false});
                 // 值不等于任何档位时勾打在「自定义（滑块）」上 —— 光比档位
                 // 会让滑块调出来的 7.5 秒一个勾都没有。
-                it.children.push_back({i18n::tr("自定义（滑块）..."), MENU_STANDBY_CUSTOM,
+                it.children.push_back({i18n::tr("自定义（滑块）…"), MENU_STANDBY_CUSTOM,
                                        true, false, standbyCustom});
                 it.children.push_back({"", 0, true, true, false});
                 // 时长为 0 也走这一项 —— 0 在语义上就是关闭。
@@ -4937,7 +4960,7 @@ int main(int argc, char** argv) {
                     // 阈值是主循环每次检查现读的，改了立刻生效，不用重连
                     return;
                 }
-                if (id == MENU_STANDBY_CUSTOM) {   // "自定义（滑块）..."
+                if (id == MENU_STANDBY_CUSTOM) {   // "自定义（滑块）…"
                     const int picked = showStandbyDialog(cfg.standbyTenths, tray.handle());
                     // 注意是 >= 0 —— 拉到 0 表示关闭，也要存下来。
                     // 只处理 > 0 的话，用户往左拖到底会没反应。
@@ -5211,13 +5234,13 @@ int main(int argc, char** argv) {
                         // 必须按值捕获 channel：线程是 detach 的，用户点「退出」后
                         // 它可能还在跑。共享状态活到线程结束，避免访问已析构的全局量。
                         std::thread([channel]() {
-                            std::string tag, url;
-                            const bool ok = fetchLatestRelease(tag, url);
+                            std::string tag, url, why;
+                            const bool ok = fetchLatestRelease(tag, url, &why);
                             UpdateResult r;
                             r.state = ok ? (isNewerVersion(tag, kAppVersion)
                                             ? UpdateState::HasNew : UpdateState::UpToDate)
                                          : UpdateState::Failed;
-                            r.tag = tag; r.url = url;
+                            r.tag = tag; r.url = url; r.why = std::move(why);
                             {
                                 std::lock_guard<std::mutex> lk(channel->mutex);
                                 channel->result = std::move(r);
@@ -5289,7 +5312,8 @@ int main(int argc, char** argv) {
                 promptUser(tip.c_str(), L"AirPlay Bridge",
                             MB_OK | MB_SETFOREGROUND);
                 logLine(r.state == UpdateState::Failed
-                            ? std::string("检查更新失败（网络不可用或接口异常）")
+                            ? ("检查更新失败：" +
+                               (r.why.empty() ? std::string("未知原因") : r.why))
                             : ("检查更新：已是最新版本 " + std::string(kAppVersion)));
             }
         }

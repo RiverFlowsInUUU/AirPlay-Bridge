@@ -18,10 +18,10 @@
 
 namespace fxchain {
 
-// 按 UTF-8 字符边界截断：超过 maxBytes 就退到不切断多字节字符的位置，加 "..."。
+// 按 UTF-8 字符边界截断：超过 maxBytes 就退到不切断多字节字符的位置，加 "…"。
 //
 // ★ 不能直接 s.substr(0, n)。中文一个字占 3 字节，切在第 2 个字节上
-//   就把这个字砍成半个，界面显示成「客厅 HomePod�...」。
+//   就把这个字砍成半个，界面显示成「客厅 HomePod�…」。
 //   菜单状态区和托盘提示都要做同样的截断，所以抽成公共函数 ——
 //   之前只有 tooltip 这条路修了，菜单那条漏着（2026-10-23 外部审查发现）。
 inline std::string truncateUtf8(const std::string& s, std::size_t maxBytes) {
@@ -31,7 +31,7 @@ inline std::string truncateUtf8(const std::string& s, std::size_t maxBytes) {
     while (cut > 0 && (static_cast<unsigned char>(s[cut]) & 0xC0) == 0x80) {
         --cut;
     }
-    return s.substr(0, cut) + "...";
+    return s.substr(0, cut) + "…";   // 单字形省略号，与菜单里的省略号一致
 }
 
 // 拼「已连接」提示的正文（不含 "AirPlay Bridge - " 前缀，那部分由 onStatus 加）。

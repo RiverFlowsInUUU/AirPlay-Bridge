@@ -94,7 +94,7 @@ int main() {
             connectedTipBody(longName, "192.168.1.50", kLabel);
         expectLineCount(got, 3, "长名字仍要保持三行");
         expectLines(got, std::string(kLabel) + "\n" +
-                             longName.substr(0, 22) + "...\n192.168.1.50",
+                             longName.substr(0, 22) + "…\n192.168.1.50",
                     "名字截到 22 字节后接 ...，IP 完整保留");
     }
 
@@ -122,7 +122,7 @@ int main() {
         const std::size_t nl = got.find('\n');
         const std::size_t nl2 = got.find('\n', nl + 1);
         const std::string nameLine = got.substr(nl + 1, nl2 - nl - 1);
-        const std::size_t ell = nameLine.rfind("...");
+        const std::size_t ell = nameLine.rfind("…");
         const std::string prefix =
             (ell == std::string::npos) ? nameLine : nameLine.substr(0, ell);
 
@@ -166,10 +166,10 @@ int main() {
         const std::string exact(22, 'A');
         expectLines(truncateUtf8(exact, 22), exact, "恰好等于上限不截断");
 
-        // 超限：结果必须是原串前缀 + "..."，且切点不在多字节字符中间
+        // 超限：结果必须是原串前缀 + "…"，且切点不在多字节字符中间
         const std::string cn = "一个名字特别特别长的 AirPlay 音箱设备";
         const std::string got = truncateUtf8(cn, 22);
-        const std::size_t ell = got.rfind("...");
+        const std::size_t ell = got.rfind("…");
         ++g_checks;
         if (ell == std::string::npos) {
             ++g_fail;
@@ -198,7 +198,7 @@ int main() {
         // 纯 ASCII 超限也要能用（不能因为只处理中文就崩）
         const std::string ascii(40, 'B');
         const std::string ga = truncateUtf8(ascii, 10);
-        expectLines(ga, std::string(10, 'B') + "...", "ASCII 超限截断");
+        expectLines(ga, std::string(10, 'B') + "…", "ASCII 超限截断");
 
         // 空串
         expectLines(truncateUtf8("", 22), "", "空串原样返回");

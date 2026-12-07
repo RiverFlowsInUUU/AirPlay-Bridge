@@ -3,6 +3,22 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.82] - 2026-12-07
+
+**中文**
+
+### 修改
+
+- 菜单里的设备名与地址改用间隔号分隔，延迟单位统一写作「200 ms」，省略号统一为单字形。
+- 检查更新失败时在日志里写明原因（网络不可达 / HTTP 状态码 / 已改用发布页）。
+
+**English**
+
+### Changed
+
+- Menu device names and addresses are separated by a middle dot, latency units read "200 ms", and ellipses use a single glyph.
+- A failed update check now logs the reason (unreachable network, HTTP status, or fallback to the release page).
+
 ## [1.5.81] - 2026-12-06
 
 **中文**
