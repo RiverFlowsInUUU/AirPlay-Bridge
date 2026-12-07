@@ -3,6 +3,20 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.99] - 2026-12-07
+
+**中文**
+
+### 修改
+
+- 日志行首改为带日期的时间戳，跨天排查时能分清先后。
+
+**English**
+
+### Changed
+
+- Log lines now start with a dated timestamp, so entries from different days can be ordered when troubleshooting.
+
 ## [1.5.98] - 2026-12-07
 
 **中文**

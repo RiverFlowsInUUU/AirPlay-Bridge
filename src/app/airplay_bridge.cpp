@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+﻿// SPDX-License-Identifier: Apache-2.0
 //
 // airplay_bridge -- 把 Windows 系统声音实时串流到 AirPlay 2 接收端（HomePod）。
 //
@@ -32,6 +32,7 @@
 #include "update_url.h"
 #include "loop_tick.h"
 #include "log_rotate.h"
+#include "log_stamp.h"
 #include "capture_watchdog.h"
 #include "wasapi_capture.h"
 #include "resampler.h"
@@ -606,7 +607,11 @@ void logLine(const std::string& msg) {
     if (!f) return;
     SYSTEMTIME st{};
     GetLocalTime(&st);
-    std::fprintf(f, "%02d:%02d:%02d  %s\n", st.wHour, st.wMinute, st.wSecond, msg.c_str());
+    // 行首带日期（见 log_stamp.h）：日志跨天是常态，只有时分秒对不上号。
+    std::fprintf(f, "%s  %s\n",
+                 logStampText(st.wYear, st.wMonth, st.wDay,
+                              st.wHour, st.wMinute, st.wSecond).c_str(),
+                 msg.c_str());
     std::fclose(f);
 }
 
