@@ -3125,10 +3125,10 @@ struct Session {
         }
         // 等待上限压到 10ms（默认 50ms）。
         //
-        // 主循环一轮 = pump + 20ms sleep，而托盘每轮只处理一条消息。
-        // 流媒体正常时 sender 的 deadline 约 8ms，pump 很快返回，改不改都一样；
-        // 但连接不顺畅时 sender 空转、没有近 deadline，就会撑满 50ms，
-        // 一轮变成 70ms —— 点托盘会觉得钝。
+        // 主循环一轮 = pump + 节拍睡眠（推流 8ms / 空闲 20ms，见 loopTickMs），
+        // 而托盘每轮只处理一条消息。流媒体正常时 sender 的 deadline 约 8ms，
+        // pump 很快返回，改不改都一样；但连接不顺畅时 sender 空转、没有近
+        // deadline，就会撑满 50ms —— 一轮变成 58~70ms，点托盘会觉得钝。
         setPhase(PHASE_NET_PUMP);
         loop->pump(*sender, std::chrono::milliseconds(10));
 

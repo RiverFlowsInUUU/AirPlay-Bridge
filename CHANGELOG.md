@@ -3,6 +3,20 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.93] - 2026-12-07
+
+**中文**
+
+### 修复
+
+- 托盘提示达到条数上限时改为淘汰最旧的一条，新出现的提示不会再被丢弃。
+
+**English**
+
+### Fixed
+
+- When tray notices reach the line limit, the oldest one is now evicted so newly raised notices are no longer dropped.
+
 ## [1.5.92] - 2026-12-07
 
 **中文**

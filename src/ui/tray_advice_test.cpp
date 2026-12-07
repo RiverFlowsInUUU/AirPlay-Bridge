@@ -49,7 +49,18 @@ int main() {
     a.set("x2", "2");
     check(a.size() == 3, "上限三条");
     a.set("x3", "3");
-    check(a.size() == 3, "超过上限丢弃新 key");
+    // 到上限后是 FIFO 淘汰最旧的一条，新提示必须能进来 ——
+    // 原来「丢弃新的」会让最相关的提示进不来，用户看到过期信息。
+    // 此刻最旧的是第 46 行残留的「电脑输出曾静音」，应当被淘汰。
+    check(a.size() == 3, "超过上限仍保持三条");
+    {
+        const std::string merged2 = a.appendTo("", 128);
+        check(merged2.find("电脑输出曾静音") == std::string::npos,
+              "最旧一条被淘汰");
+        check(merged2.find("1") != std::string::npos &&
+              merged2.find("2") != std::string::npos &&
+              merged2.find("3") != std::string::npos, "后加入的三条都保留");
+    }
 
     a.clearAll();
     check(a.empty() && a.appendTo("状态", 128) == "状态", "清空");

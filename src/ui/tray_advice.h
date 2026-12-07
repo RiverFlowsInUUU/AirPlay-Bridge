@@ -19,13 +19,17 @@ class TrayAdvice {
 public:
     static constexpr size_t kMaxLines = 3;
 
-    // 同 key 覆盖；超过上限时丢弃新 key。
+    // 同 key 覆盖；到上限时**淘汰最早的一条**，给新提示腾位置。
+    //
+    // 原来是「满了就丢弃新的」—— 三条旧提示占着槽位时，新出现的、
+    // 往往更相关的提示（比如刚检测到声卡缺失）根本进不来，用户看到的
+    // 是过期信息。这里改成 FIFO 淘汰，最新的信息一定在。
     void set(const std::string& key, std::string text) {
         if (text.empty()) return;
         for (auto& line : lines_) {
             if (line.first == key) { line.second = std::move(text); return; }
         }
-        if (lines_.size() >= kMaxLines) return;
+        if (lines_.size() >= kMaxLines) lines_.erase(lines_.begin());
         lines_.emplace_back(key, std::move(text));
     }
 
