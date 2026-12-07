@@ -3,6 +3,20 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.89] - 2026-12-07
+
+**中文**
+
+### 修改
+
+- 启动时不再枚举音频端点，改为第一次打开「采集设备」菜单时再加载，启动路径少一次 COM 枚举。
+
+**English**
+
+### Changed
+
+- Audio endpoints are no longer enumerated at startup; the list loads when the capture-device menu is first opened, removing one COM enumeration from the startup path.
+
 ## [1.5.88] - 2026-12-07
 
 **中文**

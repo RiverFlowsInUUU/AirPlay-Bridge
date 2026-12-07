@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // airplay_bridge -- 把 Windows 系统声音实时串流到 AirPlay 2 接收端（HomePod）。
 //
@@ -185,6 +185,15 @@ std::atomic<bool> g_takeoverActive{false};
 std::atomic<bool> g_preCaptureRecoveryPending{false};
 
 std::vector<std::pair<std::string, std::string>> g_captureDevices;
+// 采集设备列表是否已枚举过（启动时不枚举，第一次开菜单再装）。
+std::atomic<bool> g_captureDevicesLoaded{false};
+
+// 按需枚举一次采集设备（渲染端点）。只在托盘线程调用。
+void buildCaptureDeviceListIfNeeded() {
+    if (g_captureDevicesLoaded.load()) return;
+    g_captureDevices = listRenderDevicesWithId();
+    g_captureDevicesLoaded.store(true);
+}
 
 std::vector<AirPlayDevice> g_lastScanAll;
 std::mutex                 g_lastScanAllMutex;
@@ -3970,7 +3979,13 @@ int main(int argc, char** argv) {
             logLine("恢复电脑扬声器失败：保留标记，下次启动重试");
         }
     }
-    g_captureDevices = listRenderDevicesWithId();
+    // 采集设备列表**不在启动时枚举**。
+    //
+    // 它只服务「设备 › 采集设备」这个子菜单，绝大多数用户从不打开；
+    // 而 enumerate render endpoints + 逐个读 friendly name 是 COM 调用，
+    // 慢的时候能有几十毫秒，全压在最敏感的启动路径上不划算。
+    // 改成第一次打开菜单时再装（见 buildCaptureDeviceListIfNeeded）。
+    g_captureDevicesLoaded.store(false);
 
     // 把加载到的设置写进日志 —— 用户能确认"上次调的值记住了"。
     logLine("已加载设置: 音量 " + std::to_string(cfg.volume) + "%，延迟 " +
@@ -4612,6 +4627,8 @@ int main(int argc, char** argv) {
                 TrayMenuItem capItem;
                 capItem.id = MENU_CAPTURE_DEVICE;
                 capItem.label = i18n::tr("采集设备");
+                // 第一次展开菜单时才枚举端点（启动路径不背这个 COM 调用）。
+                buildCaptureDeviceListIfNeeded();
                 capItem.children.push_back({i18n::tr("跟随系统默认"),
                                            MENU_CAPTURE_DEVICE + 1000,
                                            true, false,
