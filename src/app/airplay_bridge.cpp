@@ -604,6 +604,16 @@ void logLine(const std::string& msg) {
             resetLog = rotateGate.settle(nowMs, needsReset);
         }
     }
+    // ★ 轮转时先把旧文件挪成 bridge.log.old，再新建 —— 不要直接截断。
+    //
+    //   原来超限就地 fopen("w")，前一份日志当场消失。而用户往往是
+    //   「出了问题才打开日志看」，这时可能刚好撞上轮转，线索全没了。
+    //   挪一份 .old 的成本是一次 rename；失败（被查看器占用）就退回截断，
+    //   行为与原来一致。
+    if (resetLog) {
+        const std::string oldPath = path + ".old";
+        MoveFileExA(path.c_str(), oldPath.c_str(), MOVEFILE_REPLACE_EXISTING);
+    }
     FILE* f = std::fopen(path.c_str(), resetLog ? "w" : "a");
     if (!f) return;
     SYSTEMTIME st{};
@@ -2613,6 +2623,7 @@ struct Session {
     uint64_t  sessionDroppedBase = 0;
     uint64_t  sessionClippedBase = 0;
     long long sessionLowFrames = -1;   // -1 = 本次会话没采到水位
+    uint64_t  sessionEmptyTicks = 0;   // 本次会话「环被抽干」的轮数
     std::unique_ptr<RaopSender>          sender;
     std::unique_ptr<WasapiCapture>       capture;
     // 采集侧重采样：把设备采样率转到 44100，
@@ -2804,7 +2815,14 @@ struct Session {
                 if (i) joined += ", ";
                 joined += names[i];
             }
-            logLine("采集 " + std::to_string(names.size()) + " 台输出设备: " + joined);
+            // 0 台是「连上了但绝对没声音」的确定信号，单独说清楚 ——
+            // 原来这条日志会对空列表打「采集 0 台输出设备: 」，
+            // 读的人容易以为只是没列出来。
+            if (names.empty()) {
+                logLine("采集端点列表为空：没有拿到任何输出设备，本次会话不会有声音");
+            } else {
+                logLine("采集 " + std::to_string(names.size()) + " 台输出设备: " + joined);
+            }
         }
 
         uint32_t inputRate = capture->deviceSampleRate();
@@ -3122,6 +3140,7 @@ struct Session {
         sessionDroppedBase = g_ringDroppedFrames.load();
         sessionClippedBase = g_clippedSamples.load();
         sessionLowFrames = -1;
+        sessionEmptyTicks = 0;
         sessionActive = true;
         return true;
     }
@@ -3184,6 +3203,7 @@ struct Session {
             } else if (ringPrimed) {
                 g_ringEmptyTicks.fetch_add(1, std::memory_order_relaxed);
                 sessionLowFrames = 0;   // 真的被抽干了，会话最低就是 0
+                ++sessionEmptyTicks;    // 会话级累计，摘要里一并报
             }
             const long long prev = g_ringLowFrames.load(std::memory_order_relaxed);
             if (prev < 0 || f < prev) g_ringLowFrames.store(f, std::memory_order_relaxed);
@@ -3449,6 +3469,9 @@ struct Session {
                     "，丢帧 " + dropText +
                     "，削波 " + std::to_string(clipped) + " 次" +
                     "，最低水位 " + lowText +
+                    // 见底轮数单独给：最低水位只记「多低」，不记「多频繁」；
+                    // 偶发一次见底和持续贴着 0 走是两种完全不同的病。
+                    "，见底 " + std::to_string(sessionEmptyTicks) + " 次" +
                     "，原因 " + why);
         }
         cleanupState.reset();
@@ -4279,6 +4302,16 @@ int main(int argc, char** argv) {
     // &sess：静音那一段要读 sess.muteCheckFromWake（本次会话是不是唤醒来的）。
     sess.onConnected = [&tray, &cfg, &cfgPath, &sess](bool ok) {
         tray.setConnected(ok);
+        // 连上了就把「没找到设备」「曾静音已解除」这类**瞬时状态**的常驻提示撤掉。
+        //
+        // ★ 这两个 key 此前只设不清：启动时没扫到设备 → tooltip 里挂上
+        //   「没找到 AirPlay 设备…」，之后连上了那行还赖在提示里，
+        //   用户看到「已连接」和「没找到设备」同时存在，只会以为程序在胡说。
+        //   常驻提示必须跟着状态走，不能只写不擦。
+        if (ok) {
+            tray.clearAdvice("no-device");
+            tray.clearAdvice("mute-healed");
+        }
         // tooltip 的"基础文案"跟着图标一起走 —— 这两者必须始终一致，
         // 分成两条独立的路就一定会有一条被漏掉。
         // 具体状态（失败原因、断开原因）稍后由 onStatus 覆盖上去。

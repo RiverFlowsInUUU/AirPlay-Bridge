@@ -922,6 +922,32 @@ if _iss and _cpp:
 else:
     fail("安装器参数对齐", "读不到 installer/airplay-bridge.iss 或 airplay_bridge.cpp")
 
+# ㉗ README 的菜单示例里，延迟与音量必须等于配置默认值。
+#
+#   README 用一个菜单示意图告诉用户「装完大概长这样」，里面写着
+#   「延迟  200 ms」「音量  45%」。这两个数字来自 config_store.h 的默认值 ——
+#   改默认值而忘改 README，用户第一眼看到的示例就是假的（而且很难发现：
+#   示例只是文字，跑程序不会报错）。机械核对一次，成本几乎为零。
+_cfg_h = read("src/app/config_store.h") or ""
+_readme_zh = read("README.zh-CN.md") or ""
+if _cfg_h and _readme_zh:
+    _lat = re.search(r"int\s+latencyMs\s*=\s*(\d+)", _cfg_h)
+    _vol = re.search(r"int\s+volume\s*=\s*(\d+)", _cfg_h)
+    _problems = []
+    if _lat and ("延迟  %s ms" % _lat.group(1)) not in _readme_zh:
+        _problems.append("延迟示例应为「延迟  %s ms」" % _lat.group(1))
+    if _vol and ("音量  %s%%" % _vol.group(1)) not in _readme_zh:
+        _problems.append("音量示例应为「音量  %s%%」" % _vol.group(1))
+    if _problems:
+        for _p in _problems:
+            fail("README 默认值", _p + "（改默认值后记得同步 README）")
+    else:
+        ok("README 默认值",
+           "延迟 %s ms / 音量 %s%% 与 config_store.h 一致"
+           % (_lat.group(1) if _lat else "?", _vol.group(1) if _vol else "?"))
+else:
+    fail("README 默认值", "读不到 config_store.h 或 README.zh-CN.md")
+
 # ---------------------------------------------------------------- 输出
 
 print("")

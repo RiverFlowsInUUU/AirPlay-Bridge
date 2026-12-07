@@ -3,6 +3,32 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.108] - 2026-12-07
+
+**中文**
+
+### 修复
+
+- 连接成功后撤掉「没找到设备」「曾静音已解除」这类过期提示，不再与「已连接」同时显示。
+
+### 修改
+
+- 会话摘要补上缓冲见底次数。
+- 采集端点为 0 时日志明确写出「本次会话不会有声音」。
+- 日志轮转时保留上一份为 `bridge.log.old`，不再直接丢弃。
+
+**English**
+
+### Fixed
+
+- After a successful connection, stale notices such as "no devices found" or "PC output was muted" are removed instead of sitting next to "Connected".
+
+### Changed
+
+- The end-of-session summary also reports how often the buffer ran dry.
+- When no capture endpoint is available, the log states plainly that the session will have no audio.
+- Log rotation keeps the previous file as `bridge.log.old` instead of discarding it.
+
 ## [1.5.107] - 2026-12-07
 
 **中文**
