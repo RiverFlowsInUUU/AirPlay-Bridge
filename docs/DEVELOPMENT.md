@@ -144,7 +144,8 @@ netsh advfirewall firewall delete rule name="APB-BLOCK-TEST"
 | （无） | 托盘模式 |
 | `--console` | 命令行模式 |
 | `--list` | 列出发现的设备 |
-| `<ip>` | 直连指定 IP |
+| `<ip>` | 直连指定 IP（位置参数） |
+| `--host <ip>` | 同上，显式写法（脚本更清楚；两者等价） |
 | `--last` | 重连上次的设备 |
 | `--install` | 注册开机自启 |
 | `--uninstall` | 取消开机自启 |
@@ -159,6 +160,18 @@ netsh advfirewall firewall delete rule name="APB-BLOCK-TEST"
 `--fix-firewall` / `--clean-firewall-rules` / `--uninstall-cleanup` / `--audio-devices`
 **豁免单实例检测** —— 否则安装在程序正开着时会静默失败。
 `--console` 会真正连接接收端，**不豁免**，避免两个实例互相踢。
+
+一次性命令的退出码（脚本可据这个判断）：
+
+| 命令 | 0 | 1 |
+|---|---|---|
+| `--install` / `--uninstall` | 注册/取消成功 | 注册/取消失败 |
+| `--list` | 扫描完成（**没扫到设备也是 0**，结果照常打印） | — |
+| `--console` / `--host` | Ctrl+C 停止 | 启动失败、或没有可用设备 |
+
+扫描预算两处不同，**不要顺手统一**：`--list` 用 3000 ms（诊断场景，
+宁可多等也要扫全），托盘自动扫描用 2500 ms（它在重连路径上，
+多等 500 ms 用户能感觉到「点了没反应」）。
 
 ```bash
 airplay_bridge --audio-devices             列出音频设备及缓冲参数

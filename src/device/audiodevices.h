@@ -135,6 +135,9 @@ inline void printAudioDevices(const std::string& captureId = std::string(),
     }
 
     audioOut("=== 默认播放设备 ===\n");
+    // 说明程序到底采哪个：不指定采集端点时采的就是这里列出的默认端点，
+    // 指定了则采那一个（见下面的「当前采集端点」段）。
+    audioOut("  （未指定采集端点时，程序采的就是这里的默认输出端点）\n");
     struct { const char* label; ERole role; } roles[] = {
         {"Console       ", eConsole},
         {"Multimedia    ", eMultimedia},

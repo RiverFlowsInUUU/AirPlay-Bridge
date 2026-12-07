@@ -3,6 +3,28 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.114] - 2026-12-07
+
+**中文**
+
+### 修复
+
+- 补上 `--host <地址>` 参数：此前 `--list` 提示里写了它，程序却没有解析，只靠位置参数巧合生效。
+
+### 修改
+
+- `--audio-devices` 说明默认播放设备与采集端点的关系。
+
+**English**
+
+### Fixed
+
+- `--host <address>` is now a real option; the `--list` hint mentioned it while only the positional form worked by coincidence.
+
+### Changed
+
+- `--audio-devices` explains how the default playback device relates to the capture endpoint.
+
 ## [1.5.113] - 2026-12-07
 
 **中文**

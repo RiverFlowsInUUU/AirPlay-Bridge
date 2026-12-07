@@ -3847,6 +3847,14 @@ int main(int argc, char** argv) {
             wantTray = false;
         }
         else if (a == "--volume" && i + 1 < argc) volume = std::atoi(argv[++i]);
+        // 显式 --host <地址>：语义清楚、方便脚本。
+        //
+        // ★ 以前只有「位置参数」这一种写法（`airplay_bridge 192.168.1.5`），
+        //   而 1.5.112 的 --list 提示里写了「可用 --host <地址> 直连」——
+        //   那个参数当时并不存在，用户照做只会因为它以 '-' 开头被忽略、
+        //   地址碰巧被当成位置参数才「能用」。这种「靠巧合生效」的写法
+        //   一旦解析顺序变化就会静默失效，所以补成正式参数。
+        else if (a == "--host" && i + 1 < argc) { hostArg = argv[++i]; wantTray = false; }
         else if (!a.empty() && a[0] != '-') { hostArg = a; wantTray = false; }
     }
     if (wantList || wantInstall || wantUninstall) wantTray = false;

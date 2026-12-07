@@ -1137,6 +1137,39 @@ if _first:
     else:
         ok("发布说明分组", "本次分组：%s" % (" / ".join(_groups) if _groups else "（无）"))
 
+# ㊳ 文档里提到的 `--xxx` 参数，程序必须真的解析。
+#
+#   这是 1.5.112 踩到的：--list 的提示里写了「可用 --host <地址> 直连」，
+#   而源码当时并没有解析 --host —— 它「能用」纯粹是因为以 '-' 开头被忽略、
+#   地址恰好落进位置参数。这种巧合一旦被别处改动破坏就静默失效。
+#   把文档里所有 `--xxx` 捞出来逐个对照源码字面量，这类问题当场暴露。
+_DOC_FILES = ["README.md", "README.zh-CN.md", "docs/DEVELOPMENT.md",
+              "docs/WORKFLOW.md", "docs/PITFALLS.md", "docs/ARCHITECTURE.md"]
+# 只扫「明确在讲本程序」的行：同一行出现 airplay_bridge，或参数表首列。
+# 否则会把 cmake --build / git --stat 这类**别的程序**的参数也算进来（实测 8 条误报）。
+_ALLOW_DOC_ONLY = {"--help"}   # 文档里用来解释「本程序不支持 --help」这类说法
+_doc_params = set()
+for _df in _DOC_FILES:
+    for _line in (read(_df) or "").splitlines():
+        # 本程序行 = 行首就是 airplay_bridge 命令，或参数表首列。
+        # 注意不能用「行内出现 airplay_bridge」——`cmake --build … --target airplay_bridge`
+        # 也满足，会把 cmake 的 --build/--config/--target 当成本程序参数（实测 3 条误报）。
+        _is_ours = (_line.lstrip().startswith("| `--") or
+                    re.match(r"^\s*(\./)?airplay_bridge(\.exe)?\s", _line) is not None)
+        if not _is_ours:
+            continue
+        for _p in re.findall(r"(?<![\w-])(--[a-z][a-z0-9-]{2,})", _line):
+            if _p not in _ALLOW_DOC_ONLY:
+                _doc_params.add(_p)
+_doc_missing = sorted(p for p in _doc_params if ('"%s"' % p) not in _cpp)
+if _doc_missing:
+    for _p in _doc_missing[:8]:
+        fail("文档参数对齐", "%s 在文档里出现，但程序没有解析它" % _p)
+else:
+    ok("文档参数对齐",
+       "文档提到的 %d 个参数都能在源码里找到（%s）"
+       % (len(_doc_params), " ".join(sorted(_doc_params))))
+
 # ---------------------------------------------------------------- 输出
 
 print("")
