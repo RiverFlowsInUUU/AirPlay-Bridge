@@ -1,7 +1,7 @@
 # AirPlay Bridge
 
 <p align="center">
-  <img src="src/icons/preview_connected.png" width="128" alt="AirPlay Bridge">
+  <img src="src/icons/preview_connected.png" width="96" alt="Connected"> <img src="src/icons/preview_idle.png" width="96" alt="Idle">
 </p>
 
 **English** · [中文](README.zh-CN.md)

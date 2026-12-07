@@ -283,6 +283,10 @@ enum : int {
 #define APP_VERSION "0.0.0"
 #endif
 constexpr const char* kAppVersion = APP_VERSION;
+// 界面上显示的程序名。通知标题、对话框标题都用它 —— 原来这些字符串
+// 在十几处各写一遍，改名就得改十几处，漏一处用户就会看到两个名字。
+constexpr const char* kAppDisplayName  = "AirPlay Bridge";
+constexpr const wchar_t* kAppDisplayNameW = L"AirPlay Bridge";
 
 // 项目主页。「关于」里点一下跳这里。
 constexpr const char* kProjectUrl = "https://github.com/RiverFlowsInUUU/AirPlay-Bridge";
@@ -773,7 +777,7 @@ bool anotherInstanceIsRunning() {
     logLine("单实例检测: 已有 AirPlay Bridge 在运行，本进程退出");
 
 
-    std::wstring title = L"AirPlay Bridge";
+    std::wstring title = kAppDisplayNameW;
     std::wstring msg;
     msg += i18n::trw("已有 AirPlay Bridge 在运行。");
     msg += static_cast<wchar_t>(10);
@@ -1662,7 +1666,7 @@ void checkFirewallRuleAtStartup() {
 
     // MB_SETFOREGROUND：托盘程序没有前台窗口，不加的话弹窗可能被压在别的
     // 窗口后面，用户只看到进程一闪而过。
-    const int r = promptUser(tip.c_str(), L"AirPlay Bridge",
+    const int r = promptUser(tip.c_str(), kAppDisplayNameW,
                               MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND);
     if (r != IDYES) {
         if (staleCount > 0) logLine("用户选择跳过陈旧防火墙规则清理");
@@ -1828,7 +1832,7 @@ int runCleanFirewallRules() {
         msg += i18n::tr("请确认在弹出的用户账户控制窗口中选择了「是」。");
     }
 
-    promptUser(screenText(msg).c_str(), L"AirPlay Bridge",
+    promptUser(screenText(msg).c_str(), kAppDisplayNameW,
                 MB_OK | MB_SETFOREGROUND);
     // 提示框不是失败信号 —— 与 --fix-firewall 那里不同，这里没有"失败"的
     // 概念（没东西可删也是正常结束）。
@@ -2370,7 +2374,7 @@ void askLanguageOnFirstRun(BridgeConfig& cfg, const std::string& cfgPath) {
     if (need > 1)
         MultiByteToWideChar(CP_UTF8, 0, msg.c_str(), -1, w.data(), need);
 
-    const int r = promptUser(w.c_str(), L"AirPlay Bridge",
+    const int r = promptUser(w.c_str(), kAppDisplayNameW,
                              MB_YESNO | MB_SETFOREGROUND);
     cfg.language = (r == IDYES) ? "zh" : "en";
     logLine("首次运行：界面语言选择为 " + cfg.language);
@@ -2386,7 +2390,7 @@ void askAutoStartOnFirstRun() {
     tip += kNLw;
     tip += i18n::trw("以后随时可以在托盘菜单里改。");
 
-    const int r = promptUser(tip.c_str(), L"AirPlay Bridge",
+    const int r = promptUser(tip.c_str(), kAppDisplayNameW,
                               MB_YESNO | MB_SETFOREGROUND);
     if (r == IDYES) {
         setAutoStart(true);
@@ -4332,9 +4336,13 @@ int main(int argc, char** argv) {
             return 1;
         }
 
+        // 本机标识：命令行模式也要能看到（排查「两台电脑互相顶掉」时，
+        // 用户往往两边各跑一次 --console 对比）。
+        if (!g_deviceId.empty()) {
+            std::printf("本机标识: %s\n", g_deviceId.substr(0, 8).c_str());
+        }
         std::printf(">> 串流中，Ctrl+C 停止\n");
-        std::fflush(stdout);
-        // ★ 掉线就退出，不能干挂着。
+        std::fflush(stdout);        // ★ 掉线就退出，不能干挂着。
         //
         //   原来只判 g_stop（Ctrl+C）。接收端关闭连接后 sess.running 变 false，
         //   pump() 什么都不做，而循环照转 —— 屏幕永远停在「>> 串流中」，
@@ -4380,7 +4388,7 @@ int main(int argc, char** argv) {
     sess.onFirstConnect = [&tray](const std::string& dev) {
         // 首次连上弹一次。托盘图标只有 16px，颜色变化不明显，
         // 新用户需要一个明确的"连上了"信号。
-        tray.notify("AirPlay Bridge",
+        tray.notify(kAppDisplayName,
                     dev.empty() ? std::string(i18n::tr("已连接"))
                                 : (std::string(i18n::tr("已连接: ")) + dev));
     };
@@ -4654,7 +4662,7 @@ int main(int argc, char** argv) {
             std::string err;
             if (!sess.start(err)) {
                 tray.setTooltip(i18n::tr("AirPlay Bridge - 启动失败"));
-                tray.notify("AirPlay Bridge",
+                tray.notify(kAppDisplayName,
                                 std::string(i18n::tr("启动失败: ")) + err);
             } else {
                 cfg.lastHost = sess.host;
@@ -5185,7 +5193,7 @@ int main(int argc, char** argv) {
                     if (!sess.start(err)) {
                         logLine("启动失败: " + err);
                         tray.setTooltip(i18n::tr("AirPlay Bridge - 启动失败"));
-                        tray.notify("AirPlay Bridge",
+                        tray.notify(kAppDisplayName,
                                 std::string(i18n::tr("启动失败: ")) + err);
                     } else {
                         cfg.lastHost = sess.host;
@@ -5202,7 +5210,7 @@ int main(int argc, char** argv) {
                     cfg.latencyMs = kLatencyLevels[id - kLatencyMenuBase].ms;
                     saveConfig(cfgPath, cfg);
                     logLine("延迟切换为 " + std::to_string(cfg.latencyMs) + "ms，重连生效");
-                    tray.notify("AirPlay Bridge",
+                    tray.notify(kAppDisplayName,
                                     std::string(i18n::tr("延迟已设为 ")) +
                                     std::to_string(cfg.latencyMs) +
                                     i18n::tr("ms，正在重连…"));
@@ -5219,7 +5227,7 @@ int main(int argc, char** argv) {
                         cfg.latencyMs = picked;
                         saveConfig(cfgPath, cfg);
                         logLine("延迟改为 " + std::to_string(picked) + "ms，重连生效");
-                        tray.notify("AirPlay Bridge",
+                        tray.notify(kAppDisplayName,
                                         std::string(i18n::tr("延迟已设为 ")) +
                                         std::to_string(picked) +
                                         i18n::tr("ms，正在重连…"));
@@ -5257,7 +5265,7 @@ int main(int argc, char** argv) {
                     cfg.qualityLevel = kQualityLevels[id - kQualityMenuBase].value;
                     saveConfig(cfgPath, cfg);
                     logLine("音质档位改为 " + std::to_string(cfg.qualityLevel) + "，重连生效");
-                    tray.notify("AirPlay Bridge", i18n::tr("音质已调整，正在重连…"));
+                    tray.notify(kAppDisplayName, i18n::tr("音质已调整，正在重连…"));
                     // 重采样器在会话建立时初始化，要重连才生效
                     if (sess.running.load()) {
                         sess.teardown();
@@ -5271,7 +5279,7 @@ int main(int argc, char** argv) {
                         cfg.qualityLevel = q;
                         saveConfig(cfgPath, cfg);
                         logLine("音质档位改为 " + std::to_string(q) + "，重连生效");
-                        tray.notify("AirPlay Bridge", i18n::tr("音质已调整，正在重连…"));
+                        tray.notify(kAppDisplayName, i18n::tr("音质已调整，正在重连…"));
                         if (sess.running.load()) {
                             sess.teardown();
                             tryConnect();
@@ -5389,7 +5397,7 @@ int main(int argc, char** argv) {
 
                         // 先给个反馈再扫。扫描要一两秒，期间主循环是卡住的，
                         // 没有这句话用户会以为点击没生效。
-                        tray.notify("AirPlay Bridge", i18n::tr("正在扫描局域网设备…"));
+                        tray.notify(kAppDisplayName, i18n::tr("正在扫描局域网设备…"));
                         // 用户点重新扫描就是要刷新 —— 必须真扫，不能被缓存挡住。
                         setPhase(PHASE_SCAN);
                         {
@@ -5465,7 +5473,7 @@ int main(int argc, char** argv) {
                             if (!sess.start(err)) {
                                 logLine("启动失败: " + err);
                                 tray.setTooltip(i18n::tr("AirPlay Bridge - 启动失败"));
-                                tray.notify("AirPlay Bridge",
+                                tray.notify(kAppDisplayName,
                                 std::string(i18n::tr("启动失败: ")) + err);
                             } else {
                                 cfg.lastHost = sess.host;
@@ -5498,7 +5506,7 @@ int main(int argc, char** argv) {
                             tip += kNLw; tip += kNLw;
                             tip += i18n::trw("若仍连不上，请确认接收端与本程序在同一网络下。");
                             promptUser(tip.c_str(),
-                                        L"AirPlay Bridge", MB_OK);
+                                        kAppDisplayNameW, MB_OK);
                             break;
                         }
                         logLine("用户点击「连接诊断」，请求提权添加防火墙入站规则");
@@ -5621,7 +5629,7 @@ int main(int argc, char** argv) {
                 tip += i18n::trw("（当前 v"); tip += cur; tip += L"）。";
                 tip += kNLw; tip += kNLw; tip += i18n::trw("是否前往下载？");
                 logLine("发现新版本 " + r.tag + "（当前 " + std::string(kAppVersion) + "）");
-                const int r2 = promptUser(tip.c_str(), L"AirPlay Bridge",
+                const int r2 = promptUser(tip.c_str(), kAppDisplayNameW,
                                            MB_YESNO | MB_SETFOREGROUND);
                 if (r2 == IDYES && !r.url.empty()) {
                     // ★ r.url 来自 GitHub API 返回的 JSON。
@@ -5638,7 +5646,7 @@ int main(int argc, char** argv) {
                 tip.clear();
             }
             if (!tip.empty()) {
-                promptUser(tip.c_str(), L"AirPlay Bridge",
+                promptUser(tip.c_str(), kAppDisplayNameW,
                             MB_OK | MB_SETFOREGROUND);
                 logLine(r.state == UpdateState::Failed
                             ? ("检查更新失败：" +

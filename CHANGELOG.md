@@ -3,6 +3,20 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.119] - 2026-12-07
+
+**中文**
+
+### 修改
+
+- `--console` 也显示本机标识，两边各跑一次即可对比。
+
+**English**
+
+### Changed
+
+- `--console` also shows this PC's device identity, so both machines can be compared directly.
+
 ## [1.5.118] - 2026-12-07
 
 **中文**

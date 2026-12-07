@@ -224,6 +224,8 @@ inline void printAudioDevices(const std::string& captureId = std::string(),
         // 指定了但不在活动列表里：常见于端点被拔出/禁用，或换了设备后
         // GUID 变了 —— 这正是「显示已连接但没声音」的典型原因。
         audioOut("  指定的端点当前不在活动设备列表中（可能已被拔出或禁用）\n");
+        // 完整 id 打全：配置文件里的 captureDeviceId 就是这个值，
+        // 用户要手工核对/回填时能直接复制，缩略了反而没法用。
         audioOut("  id: %s\n", captureId.c_str());
     }
     // 指明去哪改：诊断输出只回答「现在是什么」，改要在菜单里做。
