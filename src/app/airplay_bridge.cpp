@@ -4135,7 +4135,11 @@ int main(int argc, char** argv) {
             (cfg.lastDeviceName.empty() ? "" : ("，设备 " + cfg.lastDeviceName)) +
             // 采集端点是否被指定：排查「采的是哪个设备」时，
             // 先确认配置里到底有没有这一项，比去翻 json 快。
-            (getCaptureDeviceId().empty() ? "" : "，采集端点已指定"));
+            (getCaptureDeviceId().empty() ? "" : "，采集端点已指定") +
+            // 本机标识（前 8 位）：接收端眼里我们就是这串。两台电脑互相顶掉时，
+            // 用户能看到两边标识不同 —— 这是「同一台设备被认成两个」还是
+            // 「两个进程抢同一个身份」的第一手区分依据。
+            (g_deviceId.empty() ? "" : ("，本机标识 " + g_deviceId.substr(0, 8))));
 
     // ---- 一次性命令 ----
     if (wantAudioDevices || !setDefaultArg.empty()) {
@@ -4159,6 +4163,11 @@ int main(int argc, char** argv) {
             }
         }
         printAudioDevices(getCaptureDeviceId(), virtualSinkState);
+        // 本机标识：接收端按它区分设备。用户报「两台电脑互相顶掉」时，
+        // 对比两边这个值就能看出是同一个身份还是两个。
+        if (!g_deviceId.empty()) {
+            audioOut("\n本机标识: %s\n", g_deviceId.substr(0, 8).c_str());
+        }
         if (!setDefaultArg.empty()) {
             audioOut("\n");
             if (setDefaultRenderDevice(setDefaultArg)) {
@@ -4249,6 +4258,11 @@ int main(int argc, char** argv) {
         if (!devs.empty()) {
             // 诊断闭环：扫到了但连不上时，下一步该做什么。
             std::printf("  提示：某个设备连不上时，可用 --host <地址> 直连测试（跳过扫描）。\n");
+        }
+        // 本机在接收端眼里的身份（前 8 位）。两台电脑互相顶掉时，
+        // 对比两边这一行就能确认是不是同一个身份在抢。
+        if (!g_deviceId.empty()) {
+            std::printf("本机标识: %s\n", g_deviceId.substr(0, 8).c_str());
         }
         CoUninitialize();
         return 0;

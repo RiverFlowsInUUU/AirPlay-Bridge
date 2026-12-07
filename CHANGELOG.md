@@ -3,6 +3,20 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.116] - 2026-12-07
+
+**中文**
+
+### 修改
+
+- 启动日志、`--list` 与 `--audio-devices` 显示本机在接收端眼里的标识，便于分辨两台电脑互相顶掉的情况。
+
+**English**
+
+### Changed
+
+- The startup log, `--list` and `--audio-devices` show this PC's device identity, which helps tell apart two PCs competing for one receiver.
+
 ## [1.5.115] - 2026-12-07
 
 **中文**

@@ -1188,6 +1188,49 @@ else:
        "%d 个公开参数都在文档里（%s）"
        % (len(_impl_params), " ".join(sorted(_impl_params))))
 
+# ㊵ 安装脚本 [Files] 里列出的源文件必须真实存在。
+#
+#   打包时才发现在 .iss 里写了个不存在的文件，代价是整条 release 流水线
+#   白跑一遍（而且报错在 ISCC 那一行，不直观）。本地查一次成本几乎为零。
+#   只查仓库内的相对路径（`..\README.md` 这类）；`..\build\Release\*.exe`
+#   是 CI 现场产物，跳过。
+_iss_files = re.findall(r'(?m)^Source:\s*"([^"]+)"', _iss)
+_missing_iss_files = []
+for _src in _iss_files:
+    if "*" in _src or "build" in _src.replace("\\", "/"):
+        continue
+    _rel = _src.replace("\\", "/")
+    while _rel.startswith("../"):
+        _rel = _rel[3:]
+    _rel = "installer/" + _rel if not _rel.startswith("installer/") else _rel
+    _cand = _rel.replace("installer/", "", 1)
+    if not (os.path.exists(os.path.join(ROOT, _cand)) or
+            os.path.exists(os.path.join(ROOT, "installer", _cand))):
+        _missing_iss_files.append(_src)
+if _missing_iss_files:
+    for _s in _missing_iss_files[:8]:
+        fail("安装器源文件", "%s 不存在（[Files] 会在打包时失败）" % _s)
+else:
+    ok("安装器源文件", "%d 个 Source 路径都能找到" % len(_iss_files))
+
+# ㊶ README 引用的本地图片必须存在。
+#
+#   README 顶部那枚图标是 `src/icons/preview_connected.png`。图标改名/搬家、
+#   或者清理仓库时顺手删掉，GitHub 上就是一个破图标记 —— 而 CI 不会报错。
+_readme_all = (read("README.md") or "") + (read("README.zh-CN.md") or "")
+_local_imgs = set(re.findall(r'(?:src|href)="([^"#:]+\.(?:png|jpe?g|svg|gif))"', _readme_all))
+_missing_imgs = [p for p in sorted(_local_imgs)
+                 if not os.path.exists(os.path.join(ROOT, p.replace("/", os.sep)))]
+if _missing_imgs:
+    for _p in _missing_imgs[:8]:
+        fail("README 图片", "%s 不存在" % _p)
+elif _local_imgs:
+    ok("README 图片",
+       "%d 个本地图片引用都存在（%s）"
+       % (len(_local_imgs), " ".join(sorted(_local_imgs))))
+else:
+    ok("README 图片", "无本地图片引用")
+
 # ---------------------------------------------------------------- 输出
 
 print("")
