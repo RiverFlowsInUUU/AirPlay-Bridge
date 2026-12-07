@@ -3,6 +3,22 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.102] - 2026-12-07
+
+**中文**
+
+### 修改
+
+- 连接中断后重连间隔延长时，日志里写明当前的退避秒数。
+- `--list` 输出补上设备总数，名称与地址之间改用间隔号分隔。
+
+**English**
+
+### Changed
+
+- When the reconnect interval grows after a drop, the log now states the current backoff in seconds.
+- `--list` now prints the device count and separates names from addresses with a middle dot.
+
 ## [1.5.101] - 2026-12-07
 
 **中文**

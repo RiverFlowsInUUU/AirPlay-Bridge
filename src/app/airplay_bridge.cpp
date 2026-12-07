@@ -4092,7 +4092,13 @@ int main(int argc, char** argv) {
         std::printf("扫描中...\n");
         auto all = discoverAirPlayDevices(3000);
         auto devs = filterDevices(all, cfg);
-        if (devs.empty()) std::printf("没有发现设备。\n");
+        if (devs.empty()) {
+            std::printf("没有发现设备。\n");
+        } else {
+            // 先给总数：用户贴这段给别人看时，「一共几台」是第一眼要的信息，
+            // 数行数容易漏（尤其被隐藏设备过滤过之后）。
+            std::printf("共 %zu 台设备：\n", devs.size());
+        }
         for (auto& d : devs) {
             // 固件 + 能力位一起打：--list 本来就是诊断入口，
             // 排查「对端行为变了」时这两项是第一手信息。
@@ -4101,8 +4107,10 @@ int main(int argc, char** argv) {
                 if (!tail.empty()) tail += "  ";
                 tail += "features=" + d.features;
             }
-            std::printf("  %s  %s%s%s\n", deviceLabel(d).c_str(), d.host.c_str(),
-                        tail.empty() ? "" : "  ", tail.c_str());
+            // 用间隔号分隔而不是补空格对齐：中文设备名按字节补格永远对不齐，
+            // 而「名称 · 地址 · 固件」读起来也不比表格差。
+            std::printf("  %s  ·  %s%s%s\n", deviceLabel(d).c_str(), d.host.c_str(),
+                        tail.empty() ? "" : "  ·  ", tail.c_str());
         }
         CoUninitialize();
         return 0;
@@ -5747,8 +5755,18 @@ int main(int argc, char** argv) {
             //   这类"注释写 60、代码到 80"的小误差不致命，但它会让人
             //   按错误的前提去推时序，属于该掐掉的类型。
             if (everConnected && (kicked || dropped)) {
+                const int prevBackoff = retryBackoffSec;
                 retryBackoffSec = (retryBackoffSec < 60) ? retryBackoffSec * 2 : 60;
                 if (retryBackoffSec > 60) retryBackoffSec = 60;
+                // 退避变化时留一行痕迹。
+                //
+                // 用户报「断了以后很久才连回来」时，日志里只有一次次扫描和失败，
+                // 看不出重连间隔已经从 5 秒退到 60 秒 —— 那条信息正是解释
+                // 「为什么这么久」的关键。只在数值真变化时记，不会每轮刷。
+                if (retryBackoffSec != prevBackoff) {
+                    logLine(std::string(kicked ? "被接收端断开" : "连接中断") +
+                            "：重连退避延长到 " + std::to_string(retryBackoffSec) + " 秒");
+                }
             }
             if (sess.running.load() && sess.wantReconnect.load()) {
                 sess.wantReconnect.store(false);
