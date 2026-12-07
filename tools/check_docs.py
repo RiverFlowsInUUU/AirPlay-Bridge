@@ -897,6 +897,31 @@ if _cver and _chgver:
 elif not _cver:
     fail("版本三方一致", "CMakeLists.txt 里找不到 project(airplay_bridge VERSION …) 锚点")
 
+# ㉖ 安装器传给 exe 的命令行参数，程序里必须真的解析。
+#
+#   这两处是一对**跨语言**的契约：.iss 用 Pascal 调
+#   `AirPlayBridge.exe --uninstall-cleanup`，C++ 那边按字符串比较解析。
+#   任一侧改名而另一侧没跟上，症状都很隐蔽：
+#     · 卸载清理那侧：防火墙规则 / 开机自启项残留成指向已删文件的死记录，
+#       用户重装后还会看到，且不知道该去哪清；
+#     · 安装时那侧：装完连不上，每次启动都提示未被防火墙放行。
+#   两边都不会报错，所以只能机械核对。
+_iss = read("installer/airplay-bridge.iss") or ""
+_cpp = read("src/app/airplay_bridge.cpp") or ""
+if _iss and _cpp:
+    # .iss 里的参数写法：Parameters: "--fix-firewall --quiet"
+    _iss_params = sorted(set(re.findall(r'--[A-Za-z][A-Za-z0-9-]*', _iss)))
+    _missing = [p for p in _iss_params if ('"%s"' % p) not in _cpp]
+    if _missing:
+        for _p in _missing[:8]:
+            fail("安装器参数对齐", "iss 用了 %s，但程序里没有解析它的字面量" % _p)
+    else:
+        ok("安装器参数对齐",
+           "iss 用到的 %d 个参数程序都解析（%s）"
+           % (len(_iss_params), " ".join(_iss_params)))
+else:
+    fail("安装器参数对齐", "读不到 installer/airplay-bridge.iss 或 airplay_bridge.cpp")
+
 # ---------------------------------------------------------------- 输出
 
 print("")

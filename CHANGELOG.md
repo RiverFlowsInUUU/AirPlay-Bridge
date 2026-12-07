@@ -3,6 +3,20 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.96] - 2026-12-07
+
+**中文**
+
+### 修改
+
+- 安装与升级时，若程序未在运行，不再固定等待两秒。
+
+**English**
+
+### Changed
+
+- Installation and upgrades no longer wait two seconds when the app was not running.
+
 ## [1.5.95] - 2026-12-07
 
 **中文**

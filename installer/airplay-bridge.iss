@@ -187,7 +187,19 @@ Filename: "{app}\{#ExeName}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flag
 // 两个进程名都要处理：安装版叫 AirPlayBridge.exe，
 // 而旧的免安装版叫 AirPlay Bridge.exe。两者共用同一个全局互斥体，
 // 任意一个在跑都会挡住安装。
-procedure KillOldInstance(const AN: String);
+// 结束旧实例。返回值 = 是否**真的**杀掉了一个在跑的程序。
+//
+// 这个返回值用来省掉无谓的等待：绝大多数升级是在程序没运行时做的，
+// 而原来 PrepareToInstall 里无条件 Sleep(2000) —— 每次安装都白等两秒，
+// 用户看着进度条不动，不知道在等什么。
+//
+// taskkill 的退出码可以区分：0 = 成功终止进程；128 = 没找到这个进程
+// （Windows 上 errorlevel 128 是它"进程不存在"的固定返回）。
+// 只有真杀掉了才需要等文件句柄释放；没进程在跑就直接往下走。
+//
+// ⚠️ 判错也不会更糟：真杀了却判成"没杀"，等于回到原来的固定等待；
+//    而"没杀"却判成"杀了"，才会少等 —— 那种情况进程本来就不在。
+procedure KillOldInstance(const AN: String; var Killed: Boolean);
 var
   R: Integer;
   Tool: String;
@@ -200,15 +212,24 @@ begin
   if not Exec(Tool, '/F /IM "' + AN + '"', '', SW_HIDE, ewWaitUntilTerminated, R) then
     Log('结束旧实例：无法启动 taskkill（' + Tool + '）')
   else
+  begin
     Log('结束旧实例：' + AN + ' -> taskkill 返回 ' + IntToStr(R));
+    if R = 0 then Killed := True;
+  end;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Killed: Boolean;
 begin
   Result := '';
-  KillOldInstance('AirPlayBridge.exe');
-  KillOldInstance('AirPlay Bridge.exe');
-  Sleep(2000);
+  Killed := False;
+  KillOldInstance('AirPlayBridge.exe', Killed);
+  KillOldInstance('AirPlay Bridge.exe', Killed);
+  if Killed then
+    Sleep(2000)   // 真杀掉了才等句柄释放（这一步原来是无条件等）
+  else
+    Log('结束旧实例：没有在运行的实例，跳过等待');
 end;
 
 function InitializeUninstall(): Boolean;
