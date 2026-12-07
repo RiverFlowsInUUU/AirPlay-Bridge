@@ -217,6 +217,8 @@ inline void printAudioDevices(const std::string& captureId = std::string()) {
         audioOut("  指定的端点当前不在活动设备列表中（可能已被拔出或禁用）\n");
         audioOut("  id: %s\n", captureId.c_str());
     }
+    // 指明去哪改：诊断输出只回答「现在是什么」，改要在菜单里做。
+    audioOut("  （可在托盘菜单「设备 › 采集设备」里切换）\n");
 }
 
 } // namespace fxchain

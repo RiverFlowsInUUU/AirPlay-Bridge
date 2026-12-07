@@ -2885,7 +2885,10 @@ struct Session {
                 // 换行不受这个限制：szTip 支持多行。
                 // 设备名过长按菜单同样的 22 字符截断，避免提示框撑得过宽。
                 if (!ok) {
-                    onStatus(i18n::tr("连接失败: ") + e);
+                    // 括号化：原因来自引擎、是英文（"Connection closed by the device"），
+                // 中文界面下用全角括号把它包起来，读起来是「连接失败（原因）」
+                // 而不是中英混排的「连接失败: Connection closed…」。
+                onStatus(std::string(i18n::tr("连接失败（")) + e + i18n::tr("）"));
                 } else {
                     onStatus(connectedTipBody(deviceName, host,
                                               i18n::tr("已连接")));
@@ -3427,9 +3430,24 @@ struct Session {
                 (sessionLowFrames < 0)
                     ? std::string("-")
                     : (std::to_string(sessionLowFrames * 1000 / 44100) + " ms");
+            // 丢帧占比：光看「352 帧」判断不了严重程度 —— 2 小时的会话
+            // 丢 352 帧（0.002%）和 10 秒的会话丢 352 帧（8%）是两回事。
+            // 采集侧固定 44.1k 立体声（见 RULES C7），帧数因此可直接由时长推。
+            std::string dropText = std::to_string(dropped) + " 帧";
+            {
+                const unsigned long long totalFrames =
+                    (ms > 0) ? static_cast<unsigned long long>(ms) * 44100ULL / 1000ULL : 0ULL;
+                if (totalFrames > 0 && dropped > 0) {
+                    char pct[32] = {};
+                    std::snprintf(pct, sizeof(pct), "%.2f%%",
+                                  100.0 * static_cast<double>(dropped) /
+                                      static_cast<double>(totalFrames));
+                    dropText += std::string("（占 ") + pct + "）";
+                }
+            }
             logLine("会话结束：时长 " + durationText(ms) +
-                    "，丢帧 " + std::to_string(dropped) +
-                    " 帧，削波 " + std::to_string(clipped) + " 次" +
+                    "，丢帧 " + dropText +
+                    "，削波 " + std::to_string(clipped) + " 次" +
                     "，最低水位 " + lowText +
                     "，原因 " + why);
         }
@@ -4105,6 +4123,12 @@ int main(int argc, char** argv) {
         auto devs = filterDevices(all, cfg);
         if (devs.empty()) {
             std::printf("没有发现设备。\n");
+            // 空白结论最容易让人以为程序坏了 —— 给一句能往下走的提示。
+            // 排查顺序有讲究：网段不通和「被隐藏」是两种完全不同的原因，
+            // 后者在菜单里点两下就能确认，所以放前面。
+            std::printf("  请确认：接收端与电脑在同一网段；"
+                        "若只是被菜单里的「隐藏设备」过滤掉了，"
+                        "在「设备 › 隐藏设备」里能看到并恢复。\n");
         } else {
             // 先给总数：用户贴这段给别人看时，「一共几台」是第一眼要的信息，
             // 数行数容易漏（尤其被隐藏设备过滤过之后）。
@@ -4118,9 +4142,16 @@ int main(int argc, char** argv) {
                 if (!tail.empty()) tail += "  ";
                 tail += "features=" + d.features;
             }
+            // 协议版本也打出来：AirPlay 1 与 2 的握手路径不同，
+            // 「同一台设备换个固件就连不上」时这是第一个要确认的差异。
+            if (d.isAirPlay2) tail = tail.empty() ? "AP2" : ("AP2  " + tail);
+            // 端口一并显示 —— 默认 7000 之外的值往往意味着接收端被改过配置，
+            // 而这正是「扫到了却连不上」的常见原因。
+            std::string hostPort = d.host;
+            if (d.port > 0) hostPort += ":" + std::to_string(d.port);
             // 用间隔号分隔而不是补空格对齐：中文设备名按字节补格永远对不齐，
             // 而「名称 · 地址 · 固件」读起来也不比表格差。
-            std::printf("  %s  ·  %s%s%s\n", deviceLabel(d).c_str(), d.host.c_str(),
+            std::printf("  %s  ·  %s%s%s\n", deviceLabel(d).c_str(), hostPort.c_str(),
                         tail.empty() ? "" : "  ·  ", tail.c_str());
         }
         CoUninitialize();
@@ -5695,8 +5726,12 @@ int main(int argc, char** argv) {
         // 那正是这个 bug 本身。这里要回答的是「用户是不是已经在用了、
         // 现在被反复踢」，不是「这条链路健不健康」。
         static bool everConnected = false;
+        // 连续被踢计数：握手成功后又被断开算一次，连上即清零。
+        // 只在「被踢」那一支自增（见下面的重连逻辑）。
+        static int kickedStreak = 0;
         if (sess.connected.load()) {
             everConnected = true;
+            kickedStreak = 0;   // 连上了就重新计数
             if (!wasConnected) { connSince = now; wasConnected = true; }
             if (std::chrono::duration_cast<std::chrono::seconds>(now - connSince).count()
                     >= kBackoffResetSec)
@@ -5787,6 +5822,16 @@ int main(int argc, char** argv) {
             if (sess.running.load() && sess.wantReconnect.load()) {
                 sess.wantReconnect.store(false);
                 sess.teardown("被接收端断开");
+                // 连续被踢到第 3 次时给一条能对症的提示。
+                //
+                // 「握手成功、几秒后又被断开」反复出现，最常见的成因是**另一台
+                // 设备也在连同一台接收端**（手机/平板/TV 抢 HomePod），其次是
+                // 接收端把本机认成了重复会话。日志里只有一次次「被接收端断开」，
+                // 用户很难自己想到是抢连。
+                ++kickedStreak;
+                if (kickedStreak == 3) {
+                    logLine("连续 3 次被接收端断开：常见原因是另一台设备也在连同一台接收端");
+                }
                 // ★ 用户主动断开之后不该被任何路径连回来 —— 包括「被踢」这一支。
                 //
                 //   下面那支（掉线）一直带着 !userDisconnected，这一支原来没有。

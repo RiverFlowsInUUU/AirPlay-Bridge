@@ -109,7 +109,7 @@ const Entry kEntries[] = {
     {"采集启动失败", "Audio capture failed to start"},
     {"音频设备已失效", "Audio device disconnected"},
     {"连接断开", "Disconnected"},
-    {"连接失败: ", "Connection failed: "},
+    {"连接失败（", "Connection failed ("},
     {"（若持续失败请检查防火墙入站规则）",
      " (if it keeps failing, check the firewall inbound rule)"},
     // ── 滑块窗口标题 ──

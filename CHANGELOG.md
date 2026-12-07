@@ -3,6 +3,34 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.107] - 2026-12-07
+
+**中文**
+
+### 新增
+
+- 连续三次被接收端断开时，日志会提示可能的原因（另一台设备抢占同一接收端）。
+
+### 修改
+
+- 会话摘要补上丢帧占比，长会话与短会话的严重程度一眼可辨。
+- `--list` 显示设备端口与是否 AirPlay 2；没有发现设备时给出下一步排查方向。
+- `--audio-devices` 在当前采集端点一段提示可在哪个菜单里切换。
+- 连接失败的提示改为「连接失败（原因）」，不再中英混排。
+
+**English**
+
+### Added
+
+- After three consecutive disconnects by the receiver, the log suggests the likely cause (another device competing for the same receiver).
+
+### Changed
+
+- The end-of-session summary includes the drop ratio, so severity is comparable between long and short sessions.
+- `--list` shows the device port and AirPlay 2 support, and offers a next step when nothing is found.
+- `--audio-devices` points to the menu where the capture endpoint can be changed.
+- Connection failures now read "Connection failed (reason)" instead of mixing languages.
+
 ## [1.5.106] - 2026-12-07
 
 **中文**
