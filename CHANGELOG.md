@@ -3,6 +3,20 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.92] - 2026-12-07
+
+**中文**
+
+### 修改
+
+- 滑块窗口的说明文字与按钮文案只在创建时转换一次，拖动重绘不再逐帧做编码转换。
+
+**English**
+
+### Changed
+
+- The slider window converts its hint and button labels only once at creation, so dragging no longer re-encodes them on every repaint.
+
 ## [1.5.91] - 2026-12-07
 
 **中文**

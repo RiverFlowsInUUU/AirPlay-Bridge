@@ -122,6 +122,9 @@ struct DialogState {
     HBRUSH  whiteBrush = nullptr;
     HPEN    accentPen = nullptr;
     int     accentPenPx = 0;    // 画笔宽度随 DPI 变，变了就重建
+
+    // 固定文案的宽字符缓存（创建时算一次，paint 直接用）。
+    std::wstring wHint, wApply, wCancel;
 };
 
 int dpiOf(HWND hwnd) {
@@ -385,7 +388,7 @@ void paint(HWND hwnd, DialogState& st) {
 
     // 说明
     RECT rh{pad, s(dpi, 198), st.w - pad, s(dpi, 238)};
-    drawTextIn(mem, utf8ToWide(st.spec->hint), rh, st.fSmall, th.muted,
+    drawTextIn(mem, st.wHint, rh, st.fSmall, th.muted,
                DT_LEFT | DT_TOP | DT_WORDBREAK);
 
     // 按钮
@@ -393,14 +396,14 @@ void paint(HWND hwnd, DialogState& st) {
     FillRoundCached(mem, bc, s(dpi, 6),
                     st.hotCancel ? st.trackBrush : st.btnFillBrush);
     StrokeRoundCached(mem, bc, s(dpi, 6), st.borderPen);
-    drawTextIn(mem, i18n::trw("取消").c_str(), bc, st.fGrade, th.btnText,
+    drawTextIn(mem, st.wCancel.c_str(), bc, st.fGrade, th.btnText,
                DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
     COLORREF applyFill = kAccent;
     if (st.hotApply) applyFill = RGB(GetRValue(kAccent) + 18 > 255 ? 255 : GetRValue(kAccent) + 18,
                                      GetGValue(kAccent) + 12, GetBValue(kAccent) + 10);
     fillRound(mem, ba, s(dpi, 6), applyFill);
-    drawTextIn(mem, i18n::trw("应用").c_str(), ba, st.fGrade, RGB(0xFF, 0xFF, 0xFF),
+    drawTextIn(mem, st.wApply.c_str(), ba, st.fGrade, RGB(0xFF, 0xFF, 0xFF),
                DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
     BitBlt(dc, 0, 0, rc.right, rc.bottom, mem, 0, 0, SRCCOPY);
@@ -472,6 +475,11 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             layout(*st);
 
             makeFonts(*st);
+            // 固定文案只做一次 UTF-8→UTF-16：paint 每次重绘都转换一遍
+            // 是纯浪费（hint 有几十上百字，拖动时每秒上百次）。
+            st->wHint   = utf8ToWide(st->spec->hint);
+            st->wApply  = i18n::trw("应用");
+            st->wCancel = i18n::trw("取消");
 
             RECT wrc{0, 0, st->w, st->h};
             AdjustWindowRectEx(&wrc, WS_POPUP | WS_CAPTION | WS_SYSMENU,
