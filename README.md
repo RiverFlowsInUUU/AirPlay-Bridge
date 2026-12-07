@@ -107,6 +107,11 @@ tested sweet spot and 130 ms is experimental. Standby at 0 turns it off.
 2. Check the default playback device in Windows sound settings
 3. Tray menu → More settings → Logs
 
+The "session ended" summary in the log points at the stage that failed: dropped
+frames and dry buffer runs mean the PC could not keep the buffer fed, clipping
+means the system mix was overloading, and a lowest level that stays near zero
+means the buffer ran tight for the whole session.
+
 ## ⏳ Stuck on "Connecting"
 
 The receiver calls back into this PC for clock sync, so the app needs an inbound

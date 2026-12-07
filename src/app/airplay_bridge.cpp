@@ -3643,12 +3643,20 @@ bool resolveDevice(Session& sess, const BridgeConfig& cfg,
     } else {
         setPhase(PHASE_SCAN);   // 打点：这里是唯一会同步扫网段的地方
         {
+            const long long scanT0 = steadyNowMs();
             std::vector<AirPlayDevice> all = discoverAirPlayDevices(2500);
             {
                 std::lock_guard<std::mutex> lk(g_lastScanAllMutex);
                 g_lastScanAll = all;
             }
             discovered = filterDevices(all, cfg);
+            // 扫描耗时写日志：用户点「重新扫描」时界面会顿一下，那条日志能说明
+            // 「顿多久、扫到几台」—— 排查「扫描很慢 / 扫不到」时是第一手数据。
+            logLine("扫描完成：耗时 " + std::to_string(steadyNowMs() - scanT0) +
+                    " ms，发现 " + std::to_string(all.size()) + " 台" +
+                    (discovered.size() == all.size()
+                         ? ""
+                         : ("（过滤后 " + std::to_string(discovered.size()) + " 台）")));
         }
         lastScanMs = steadyNowMs();
     }
@@ -4212,6 +4220,10 @@ int main(int argc, char** argv) {
             // 而「名称 · 地址 · 固件」读起来也不比表格差。
             std::printf("  %s  ·  %s%s%s\n", deviceLabel(d).c_str(), hostPort.c_str(),
                         tail.empty() ? "" : "  ·  ", tail.c_str());
+        }
+        if (!devs.empty()) {
+            // 诊断闭环：扫到了但连不上时，下一步该做什么。
+            std::printf("  提示：某个设备连不上时，可用 --host <地址> 直连测试（跳过扫描）。\n");
         }
         CoUninitialize();
         return 0;

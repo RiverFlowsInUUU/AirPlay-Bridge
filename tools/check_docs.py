@@ -1077,6 +1077,29 @@ else:
        % (_range_from_readme(_readme_zh, "延迟"),
           _range_from_readme(_readme_zh, "音量"), _std_code))
 
+# ㉛ README 里用「A › B」写出来的菜单路径，各段必须是代码里存在的菜单名。
+#
+#   菜单项改过好几次名（「修复连接问题」→「连接诊断」、「选择设备」并入「设备」…）。
+#   README 里只要还留着旧名字，用户就会照着找一个不存在的菜单项 ——
+#   而这是纯文本，编译器不会管。只查**书名号包起来的路径**，
+#   避免把菜单示意图里的「延迟  200 ms  ›」这类带数值的行误判。
+_menu_paths = re.findall(r"[「『]([^」』]*›[^」』]*)[」』]", _readme_zh)
+_menu_segments = set()
+for _path in _menu_paths:
+    for _seg in _path.split("›"):
+        _seg = _seg.strip()
+        if _seg:
+            _menu_segments.add(_seg)
+if _menu_segments:
+    _menu_missing = sorted(s for s in _menu_segments if s not in _blob)
+    if _menu_missing:
+        for _s in _menu_missing[:8]:
+            fail("README 菜单路径", "「%s」在源码里找不到（菜单改名后要同步 README）" % _s)
+    else:
+        ok("README 菜单路径",
+           "%d 段菜单名都能在源码里找到（%s）"
+           % (len(_menu_segments), " / ".join(sorted(_menu_segments))))
+
 # ---------------------------------------------------------------- 输出
 
 print("")

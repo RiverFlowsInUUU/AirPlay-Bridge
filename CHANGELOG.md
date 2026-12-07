@@ -3,6 +3,22 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.112] - 2026-12-07
+
+**中文**
+
+### 修改
+
+- 每次扫描结束在日志里记录耗时与台数，「重新扫描」卡顿时有据可查。
+- `--list` 末尾提示可用 `--host <地址>` 直连排查。
+
+**English**
+
+### Changed
+
+- Each scan now logs its duration and device count, so a slow rescan can be diagnosed.
+- `--list` suggests using `--host <address>` when a device is found but will not connect.
+
 ## [1.5.111] - 2026-12-07
 
 **中文**
