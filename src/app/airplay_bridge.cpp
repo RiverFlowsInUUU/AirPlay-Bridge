@@ -4309,6 +4309,17 @@ int main(int argc, char** argv) {
         sess.cfgPath = cfgPath;
         // 命令行模式：会话摘要也打到 stdout，见 Session::teardown。
         sess.echoSummaryToStdout = true;
+        // 连上时打一条「启动到可用」的耗时 —— 与托盘模式同口径，
+        // 排查「开机很久才有声音」时两种模式的数据能直接对比。
+        sess.onConnected = [tBoot](bool ok) {
+            if (!ok) return;
+            static bool once = false;
+            if (once) return;
+            once = true;
+            std::printf(">> 已连接（启动后 %llu ms）\n",
+                        static_cast<unsigned long long>(GetTickCount64() - tBoot));
+            std::fflush(stdout);
+        };
         sess.onStatus = [](const std::string& s) {
             std::printf(">> %s\n", s.c_str());
             std::fflush(stdout);
@@ -4397,8 +4408,21 @@ int main(int argc, char** argv) {
     };
     // 捕获 cfgPath：下面「静音扬声器」那几条要落盘（崩溃恢复用）。
     // &sess：静音那一段要读 sess.muteCheckFromWake（本次会话是不是唤醒来的）。
-    sess.onConnected = [&tray, &cfg, &cfgPath, &sess](bool ok) {
+    sess.onConnected = [&tray, &cfg, &cfgPath, &sess, tBoot](bool ok) {
         tray.setConnected(ok);
+        // 首次连上时记一条「启动到可用」的总耗时。
+        //
+        // 用户报「开机后很久才有声音」时，光有分段启动耗时（自启/防火墙/配置）
+        // 不够 —— 大头往往在扫描 + 握手，而那段发生在 tryConnect 里。
+        // 这条把「启动 → 真的连上」闭合起来，一眼能看出是启动慢还是连接慢。
+        if (ok) {
+            static bool firstConnectLogged = false;
+            if (!firstConnectLogged) {
+                firstConnectLogged = true;
+                logLine("首次连接完成：启动后 " +
+                        std::to_string(GetTickCount64() - tBoot) + " ms");
+            }
+        }
         // 连上了就把「没找到设备」「曾静音已解除」这类**瞬时状态**的常驻提示撤掉。
         //
         // ★ 这两个 key 此前只设不清：启动时没扫到设备 → tooltip 里挂上

@@ -1231,6 +1231,30 @@ elif _local_imgs:
 else:
     ok("README 图片", "无本地图片引用")
 
+# ㊷ 托盘常驻提示：每个 setAdvice 的 key 都必须有清除路径。
+#
+#   2026-12-07 实锤过这个坑：`no-device` / `mute-healed` 只设不清，
+#   连上之后那行还挂在 tooltip 里，与「已连接」同时显示。
+#   常驻提示的生命周期必须成对，否则就是「说了不收回」。
+_advise_set = set(re.findall(r'setAdvice\(\s*"([^"]+)"', _cpp))
+_advise_clear = set(re.findall(r'clearAdvice\(\s*"([^"]+)"', _cpp))
+# 有意的「持久提示」：描述的是**本次运行的既定模式**，随进程退出自然消失，
+# 不需要显式清除。要进这个名单必须写清楚为什么它不会过期。
+_ADVISE_PERSISTENT = {
+    # 已判定「本机驱动会随静音掐掉环回」，本次运行不再自动静音 —— 状态不会回退
+    "mute-nosignal",
+    # 本次运行未装虚拟声卡，电脑与设备会同时出声 —— 装完要重启才重新判定
+    "virtual-cable",
+}
+_advise_stuck = sorted(_advise_set - _advise_clear - _ADVISE_PERSISTENT)
+if _advise_stuck:
+    for _k in _advise_stuck:
+        fail("提示生命周期", "setAdvice(\"%s\") 没有对应的 clearAdvice —— 会一直留在 tooltip 里" % _k)
+else:
+    ok("提示生命周期",
+       "%d 个提示都有清除路径（%s）"
+       % (len(_advise_set), " ".join(sorted(_advise_set))))
+
 # ---------------------------------------------------------------- 输出
 
 print("")

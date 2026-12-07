@@ -3,6 +3,20 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.118] - 2026-12-07
+
+**中文**
+
+### 修改
+
+- 首次连上时记录「启动后 N ms」，托盘写日志、命令行打到终端，便于区分启动慢还是连接慢。
+
+**English**
+
+### Changed
+
+- The first successful connection logs how long it took since launch (in the log for the tray, in the terminal for console mode), separating slow startup from slow connecting.
+
 ## [1.5.117] - 2026-12-07
 
 **中文**
