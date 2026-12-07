@@ -61,6 +61,22 @@ int main() {
     check(out.size() > 5 && out.back() != '\n', "预算内输出有效提示");
     checkStr(budget.appendTo("ABCD", 4), "ABCD", "状态占满预算时不追加");
 
+    // 预算按 UTF-16 码元计：emoji（4 字节 UTF-8）占 2 个码元。
+    // 若仍按码点算，64 个 emoji 会被当成 64 单位塞进 128 的预算，
+    // 实际却是 128 码元 + 换行 = 超限，整段被 Shell_NotifyIcon 截掉。
+    {
+        const std::string emoji = "\xF0\x9F\x8E\xB5";   // 🎵
+        std::string many;
+        for (int i = 0; i < 64; ++i) many += emoji;
+        TrayAdvice e;
+        e.set("emoji", many);
+        const std::string got = e.appendTo("S", 40);    // 只剩 38 单位给提示行
+        // 必须有省略号：说明按码元预算判超限了
+        check(got.find("…") != std::string::npos, "emoji 按码元预算触发截断");
+        // 截断结果不能超过 40 个码元（换算成 UTF-8 字节上限 160）
+        check(got.size() <= 160, "emoji 截断后不超预算");
+    }
+
     std::printf("\n结果: %d/%d 通过，%d 失败\n",
                 checks - failures, checks, failures);
     return failures ? 1 : 0;

@@ -44,19 +44,19 @@ public:
     // 排版：提示行前加全角空格做视觉缩进，跟状态行拉开一档。
     std::string appendTo(const std::string& base, size_t maxChars) const {
         if (lines_.empty()) return base;
-        size_t used = codePoints(base);
+        size_t used = wideUnits(base);
         if (used >= maxChars) return base;
         std::string out = base;
         for (const auto& line : lines_) {
-            const size_t indent = codePoints(kIndent);
+            const size_t indent = wideUnits(kIndent);
             if (used + 1 + indent >= maxChars) break;   // 至少还要留 1 个字符
             const size_t budget = maxChars - used - 1 - indent;
             std::string text = line.second;
-            if (codePoints(text) > budget) text = truncateCodePoints(text, budget);
+            if (wideUnits(text) > budget) text = truncateUnits(text, budget);
             out += '\n';
             out += kIndent;
             out += text;
-            used += 1 + indent + codePoints(text);
+            used += 1 + indent + wideUnits(text);
         }
         return out;
     }
@@ -65,21 +65,41 @@ private:
     // 提示行的缩进：两个全角空格，让 tooltip 的提示块与状态行有层次感。
     static constexpr const char* kIndent = "\xE3\x80\x80\xE3\x80\x80";
 
-    static size_t codePoints(const std::string& s) {
+    // UTF-8 序列长度（1~4）。非法首字节按 1 处理，保证循环一定前进。
+    static size_t utf8Len(unsigned char c) {
+        if (c < 0x80) return 1;
+        if ((c >> 5) == 0x6) return 2;
+        if ((c >> 4) == 0xE) return 3;
+        if ((c >> 3) == 0x1E) return 4;
+        return 1;
+    }
+
+    // 预算按 **UTF-16 码元** 计，而不是码点。
+    //
+    // ★ szTip 的上限是 128 个 wchar_t（Windows 上的 16 位码元），
+    //   而 BMP 之外的字符（emoji 等）在 UTF-8 里是 4 字节、在 UTF-16 里
+    //   占 **2 个码元**。按码点算会低估预算：一行 100 个 emoji 会算出
+    //   100 单位、实际要 200 单位，最后被 Shell_NotifyIcon 整段截掉。
+    static size_t wideUnits(const std::string& s) {
         size_t n = 0;
-        for (const char c : s)
-            if ((static_cast<unsigned char>(c) & 0xC0) != 0x80) ++n;
+        for (size_t i = 0; i < s.size();) {
+            const size_t len = utf8Len(static_cast<unsigned char>(s[i]));
+            n += (len == 4) ? 2 : 1;
+            i += (len == 0) ? 1 : len;
+        }
         return n;
     }
 
-    static std::string truncateCodePoints(const std::string& s, size_t maxCp) {
-        if (maxCp == 0) return {};
-        if (maxCp <= 1) return "…";
+    static std::string truncateUnits(const std::string& s, size_t maxUnits) {
+        if (maxUnits == 0) return {};
+        if (maxUnits <= 1) return "…";
         size_t n = 0, i = 0;
-        while (i < s.size() && n < maxCp - 1) {
-            ++i;
-            while (i < s.size() && (static_cast<unsigned char>(s[i]) & 0xC0) == 0x80) ++i;
-            ++n;
+        while (i < s.size()) {
+            const size_t len = utf8Len(static_cast<unsigned char>(s[i]));
+            const size_t u = (len == 4) ? 2 : 1;
+            if (n + u > maxUnits - 1) break;   // 给省略号留 1 个码元
+            n += u;
+            i += len;
         }
         return s.substr(0, i) + "…";
     }

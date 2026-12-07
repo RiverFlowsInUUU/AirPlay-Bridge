@@ -3,6 +3,20 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.88] - 2026-12-07
+
+**中文**
+
+### 修复
+
+- 托盘提示的字符预算改为按 UTF-16 码元计算，包含 emoji 等字符时不会再低估长度而被整段截断。
+
+**English**
+
+### Fixed
+
+- Tray tooltip length budgeting now counts UTF-16 code units, so notices containing emoji are no longer under-counted and truncated wholesale.
+
 ## [1.5.87] - 2026-12-07
 
 **中文**
