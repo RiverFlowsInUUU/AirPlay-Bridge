@@ -30,6 +30,7 @@
 #include "cleanup_state.h"
 #include "oneshot_args.h"
 #include "update_url.h"
+#include "loop_tick.h"
 #include "capture_watchdog.h"
 #include "wasapi_capture.h"
 #include "resampler.h"
@@ -5662,7 +5663,7 @@ int main(int argc, char** argv) {
             }
         }
 
-        // 主循环节拍 20ms → 8ms。
+        // 主循环节拍：推流 8ms、空闲 20ms。
         //
         // 音频 pacer 的设计节拍是 8ms（kPacerMs），而 pacer 靠主循环里的
         // loop->pump() → sender.tick() 驱动。20ms 一轮时，发包就是「每 20ms
@@ -5672,10 +5673,13 @@ int main(int argc, char** argv) {
         // 缓冲越浅，空窗占比越大：150ms 时 20/150 = 13%，125ms 时 16%。
         // 实测的爆音边界正好落在 100~150 之间，所以把节拍对齐到 pacer 的设计值。
         //
-        // 代价：主循环 50 次/秒 → 125 次/秒，空转开销上升（每轮只做 tray.pump
-        // 和状态检查，都是很轻的活）。v1.5.3 已经 timeBeginPeriod(1)，
-        // 所以 8ms 是真的 8ms，不会被时钟粒度拉长。
-        std::this_thread::sleep_for(std::chrono::milliseconds(8));
+        // ★ 反过来，**没在推流时**没有任何 pacer 要喂：断开/待机/连不上
+        //   这三种状态下 8ms 空转纯属浪费（125 次/秒）。这里按状态选节拍，
+        //   空闲时降到 20ms —— 唤醒次数降到 40%，托盘交互依然跟手
+        //   （菜单和模态窗走各自的模态消息循环，不依赖这个节拍）。
+        //   v1.5.3 已经 timeBeginPeriod(1)，所以两种节拍都是真实值。
+        std::this_thread::sleep_for(
+            std::chrono::milliseconds(loopTickMs(sess.running.load())));
     }
 
     // 停看门狗：先置 g_stop（上面循环条件已置），再 join。

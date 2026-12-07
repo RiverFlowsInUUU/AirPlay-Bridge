@@ -3,6 +3,20 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.84] - 2026-12-07
+
+**中文**
+
+### 修改
+
+- 未推流时主循环节拍从 8ms 放宽到 20ms，断开或待机时的空转唤醒次数减少约 60%；推流时仍保持 8ms。
+
+**English**
+
+### Changed
+
+- Idle main-loop tick widened from 8 ms to 20 ms, cutting idle wakeups by about 60% while disconnected or in standby; streaming still runs at 8 ms.
+
 ## [1.5.83] - 2026-12-07
 
 **中文**
