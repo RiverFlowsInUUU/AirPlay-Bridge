@@ -3732,6 +3732,15 @@ int main(int argc, char** argv) {
 
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
 
+    // 启动耗时分解：只在托盘模式打一条汇总。
+    //
+    // 为什么要量：用户对「点了图标多久才出现」很敏感，而启动路径上串着
+    // 自启项检查、防火墙 COM 枚举、配置读写、托盘创建、首次连接五段，
+    // 拍脑袋猜哪段慢没有意义。这里记四个时间点，结束时打一行。
+    // 打点本身是 GetTickCount64，成本可忽略，常驻也无害。
+    const ULONGLONG tBoot = GetTickCount64();
+    ULONGLONG tAfterAutostart = 0, tAfterFirewall = 0, tAfterConfig = 0;
+
     // ---- 防火墙修复（提权拉起的那一份，见托盘菜单「更多设置 › 连接诊断」）----
     // 放在最前面：这一份只做一件事 —— 加规则、弹提示、退出。
     // 不读配置、不起托盘图标、不跑主循环。走 COM 的函数自己管
@@ -3854,7 +3863,9 @@ int main(int argc, char** argv) {
         // 放在防火墙检查之前：它不弹窗，不会跟后面那个提示抢注意力。
         fixAutoStartIfStale();
         logAutoStartStatus();
+        tAfterAutostart = GetTickCount64();
         checkFirewallRuleAtStartup();
+        tAfterFirewall = GetTickCount64();
     }
 
     // 两个钩子已在上面（earlyCfg 那次加载之前）注册 —— 那里是全函数最早
@@ -3868,6 +3879,7 @@ int main(int argc, char** argv) {
     std::string cfgPath = defaultConfigPath();
     BridgeConfig cfg;
     loadConfig(cfgPath, cfg);
+    tAfterConfig = GetTickCount64();
 
 
     // ★ 必须在**任何设备接管之前**跑。原来这段在 tryConnect 之后 ——
@@ -4443,6 +4455,19 @@ int main(int argc, char** argv) {
     // 而那 5 秒里菜单显示"尚未扫描到设备"，用户以为程序坏了。
     // 既然迟早都会连（重连分支一定会触发），不如立刻开始。
     tryConnect();
+
+    // 启动耗时汇总（一条日志，便于用户贴回来定位「启动慢」）。
+    {
+        const ULONGLONG tEnd = GetTickCount64();
+        auto seg = [](ULONGLONG a, ULONGLONG b) -> std::string {
+            return (a && b && b >= a) ? std::to_string(b - a) : std::string("-");
+        };
+        logLine("启动耗时: 总计 " + std::to_string(tEnd - tBoot) + " ms"
+                "（自启 " + seg(tBoot, tAfterAutostart) +
+                " / 防火墙 " + seg(tAfterAutostart, tAfterFirewall) +
+                " / 配置 " + seg(tAfterFirewall, tAfterConfig) +
+                " / 托盘+首连 " + seg(tAfterConfig, tEnd) + "）");
+    }
 
     // 主循环：同时 pump 托盘消息和网络
     auto lastCheck = std::chrono::steady_clock::now();

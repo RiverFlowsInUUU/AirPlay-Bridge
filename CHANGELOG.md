@@ -3,6 +3,20 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.90] - 2026-12-07
+
+**中文**
+
+### 修改
+
+- 启动完成时在日志里记录一条耗时汇总（自启检查 / 防火墙检查 / 配置 / 托盘与首次连接），便于定位启动慢。
+
+**English**
+
+### Changed
+
+- A startup timing summary is now written to the log (autostart check, firewall check, config load, tray plus first connect) to make slow starts diagnosable.
+
 ## [1.5.89] - 2026-12-07
 
 **中文**
