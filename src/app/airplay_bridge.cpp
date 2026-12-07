@@ -2602,11 +2602,12 @@ struct Session {
     // 不是欠载。不区分的话，每个会话开头都会记一条「见底」，
     // 这条诊断立刻退化成噪音。进过一次数据之后再看 0，才是真的被抽干。
     bool ringPrimed = false;
-    // 会话统计（见 start()/teardown()）：时长、丢帧增量、削波增量。
+    // 会话统计（见 start()/teardown()）：时长、丢帧增量、削波增量、最低水位。
     bool      sessionActive = false;
     long long sessionStartMs = 0;
     uint64_t  sessionDroppedBase = 0;
     uint64_t  sessionClippedBase = 0;
+    long long sessionLowFrames = -1;   // -1 = 本次会话没采到水位
     std::unique_ptr<RaopSender>          sender;
     std::unique_ptr<WasapiCapture>       capture;
     // 采集侧重采样：把设备采样率转到 44100，
@@ -3112,6 +3113,7 @@ struct Session {
         sessionStartMs = steadyNowMs();
         sessionDroppedBase = g_ringDroppedFrames.load();
         sessionClippedBase = g_clippedSamples.load();
+        sessionLowFrames = -1;
         sessionActive = true;
         return true;
     }
@@ -3168,8 +3170,12 @@ struct Session {
             const long long f = static_cast<long long>(ring->availableRead() / 2);
             if (f > 0) {
                 ringPrimed = true;
+                // 会话级最低水位：只在「已经有数」之后采，避免把启动时
+                // 那几轮的空环记成 0（见 ringPrimed 的说明）。
+                if (sessionLowFrames < 0 || f < sessionLowFrames) sessionLowFrames = f;
             } else if (ringPrimed) {
                 g_ringEmptyTicks.fetch_add(1, std::memory_order_relaxed);
+                sessionLowFrames = 0;   // 真的被抽干了，会话最低就是 0
             }
             const long long prev = g_ringLowFrames.load(std::memory_order_relaxed);
             if (prev < 0 || f < prev) g_ringLowFrames.store(f, std::memory_order_relaxed);
@@ -3407,9 +3413,16 @@ struct Session {
             const long long ms = steadyNowMs() - sessionStartMs;
             const uint64_t dropped = g_ringDroppedFrames.load() - sessionDroppedBase;
             const uint64_t clipped = g_clippedSamples.load() - sessionClippedBase;
+            // 最低水位：-1 表示整段会话都没采到（例如连上后立刻断），
+            // 那种情况写「-」比写 0 ms 准确 —— 0 会被读成「抽干过」。
+            const std::string lowText =
+                (sessionLowFrames < 0)
+                    ? std::string("-")
+                    : (std::to_string(sessionLowFrames * 1000 / 44100) + " ms");
             logLine("会话结束：时长 " + msToSecsText(ms) + " 秒" +
                     "，丢帧 " + std::to_string(dropped) +
-                    " 帧，削波 " + std::to_string(clipped) + " 个样本");
+                    " 帧，削波 " + std::to_string(clipped) + " 个样本" +
+                    "，最低水位 " + lowText);
         }
         cleanupState.reset();
         stop();
@@ -4872,7 +4885,11 @@ int main(int argc, char** argv) {
             }
             // 关于 —— 检查更新并进来了：点开就是版本信息，有新版本再告诉用户。
             // 版本号不放在菜单标题里（那是「关于」弹窗该说的）。
-            menu.push_back({i18n::tr("关于"), MENU_ABOUT});
+            // 版本号直接写在菜单项上 —— 用户想确认「我装的是哪一版」时
+            // 不用点开弹窗，右键托盘图标一眼就能看到。弹窗里那一行仍保留
+            // （那里还带对端固件和项目主页）。
+            menu.push_back({std::string(i18n::tr("关于")) + "  v" + kAppVersion,
+                            MENU_ABOUT});
             menu.push_back({"", 0, true, true, false});
             menu.push_back({i18n::tr("退出"), MENU_QUIT});
 

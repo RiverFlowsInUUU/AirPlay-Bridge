@@ -3,6 +3,28 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.101] - 2026-12-07
+
+**中文**
+
+### 新增
+
+- 托盘菜单的「关于」一项直接显示当前版本号。
+
+### 修改
+
+- 会话结束摘要补充本次会话的最低缓冲水位。
+
+**English**
+
+### Added
+
+- The About entry in the tray menu now shows the current version.
+
+### Changed
+
+- The end-of-session summary also reports the lowest buffer level for that session.
+
 ## [1.5.100] - 2026-12-07
 
 **中文**
