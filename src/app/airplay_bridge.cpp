@@ -2833,6 +2833,16 @@ struct Session {
             } else {
                 // 连续失败够多次就写一条可执行的诊断（只写一次）。
                 // 见 maybeLogFirewallHint 上方关于入站 UDP 的说明。
+                //
+                // ★ 失败原因**必须落盘**。
+                //   引擎在 launched(false, why) 里给的是具体阶段
+                //   （"Could not bind UDP sockets" / "Connection closed by
+                //   the device" / RTSP 各步的失败），而此前它只被塞进
+                //   tooltip —— 悬停一下就没了，用户回头贴日志时只剩
+                //   "握手连续超时 N 次" 这种没有上下文的结论。
+                //   日志才是排查的第一手材料，所以原样记一行。
+                if (!e.empty()) logLine("握手失败: " + e);
+                else            logLine("握手失败（引擎未给出原因）");
                 maybeLogFirewallHint();
             }
             // 刚连上：把"最近有声"的时间戳重置成现在。

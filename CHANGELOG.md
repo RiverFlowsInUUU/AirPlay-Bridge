@@ -3,6 +3,20 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.97] - 2026-12-07
+
+**中文**
+
+### 修改
+
+- 连接失败时把失败阶段写进日志，便于排查；此前该信息只在托盘提示里短暂显示。
+
+**English**
+
+### Changed
+
+- Connection failures now log the failing stage for troubleshooting; previously this only appeared briefly in the tray tooltip.
+
 ## [1.5.96] - 2026-12-07
 
 **中文**
