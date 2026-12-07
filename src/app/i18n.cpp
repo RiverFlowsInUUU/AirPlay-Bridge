@@ -14,7 +14,9 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <cstring>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -310,8 +312,29 @@ const char* nativeName(Lang lang) {
 const char* tr(const char* zh) {
     if (!zh) return "";
     if (g_lang == Lang::Zh) return zh;   // 中文原文直接就是中文界面
-    for (size_t i = 0; i < kEntryCount; ++i) {
-        if (std::strcmp(kEntries[i].zh, zh) == 0) return kEntries[i].en;
+    // 词条表按中文原文排序一次，之后二分查找。
+    //
+    // 原来是线性扫描 + strcmp：菜单一次展开要查 ~60 条、滑块窗口每次重绘
+    // 又要查若干条，每条都走 139 次比较。改成排序索引后单一查询是
+    // O(log 139) ≈ 8 次比较，且第一次构建后不再有字符串扫描开销。
+    // 排序只在首次查询时做一次（函数内 static + std::call_once）。
+    static std::vector<size_t> index;
+    static std::once_flag once;
+    std::call_once(once, [] {
+        index.resize(kEntryCount);
+        for (size_t i = 0; i < kEntryCount; ++i) index[i] = i;
+        std::sort(index.begin(), index.end(), [](size_t a, size_t b) {
+            return std::strcmp(kEntries[a].zh, kEntries[b].zh) < 0;
+        });
+    });
+
+    size_t lo = 0, hi = index.size();
+    while (lo < hi) {
+        const size_t mid = lo + (hi - lo) / 2;
+        const int cmp = std::strcmp(kEntries[index[mid]].zh, zh);
+        if (cmp == 0) return kEntries[index[mid]].en;
+        if (cmp < 0) lo = mid + 1;
+        else         hi = mid;
     }
     return zh;   // 漏翻：原样返回，界面显示中文而不是空白
 }

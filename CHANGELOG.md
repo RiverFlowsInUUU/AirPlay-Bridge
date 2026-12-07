@@ -3,6 +3,20 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.83] - 2026-12-07
+
+**中文**
+
+### 修改
+
+- 界面文案查表改为排序索引 + 二分查找，菜单展开与滑块重绘的语言查询开销明显下降。
+
+**English**
+
+### Changed
+
+- UI string lookup now uses a sorted index with binary search, cutting the cost of language lookups during menu popups and slider repaints.
+
 ## [1.5.82] - 2026-12-07
 
 **中文**
