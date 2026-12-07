@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // airplay_bridge -- 把 Windows 系统声音实时串流到 AirPlay 2 接收端（HomePod）。
 //
@@ -4766,19 +4766,30 @@ int main(int argc, char** argv) {
             {
                 TrayMenuItem it;
                 it.id = MENU_QUALITY;
-                it.label = std::string(i18n::tr("音质")) + "  " + qualityLevelName(cfg.qualityLevel);
+                const std::string curQuality = qualityLevelName(cfg.qualityLevel);
+                it.label = std::string(i18n::tr("音质")) + "  " + curQuality;
+                // ★ 勾选按**档位名**匹配，不是按数值相等。
+                //
+                //   音质是 0–100 连续量，而档位只是几个拐点（0/20/45/70/90）；
+                //   qualityLevelName() 用**区间**给名字（>=80 都叫「至臻」），
+                //   默认值 100 因此显示成「音质  至臻」，可数值上不等于 90 ——
+                //   按相等判定时，标题写着「至臻」、子菜单里却勾在
+                //   「自定义（滑块）」上，用户只会认为勾错了。
+                //   按名字匹配后，标题说什么、勾就落在哪，两者永远一致。
+                //   点它仍会把值设成该档位的数值（90），这是用户主动选择的结果。
+                bool qualityCustom = true;
                 for (int i = 0; i < kQualityLevelCount; ++i) {
+                    const bool sameTier =
+                        (curQuality == i18n::tr(kQualityLevels[i].label));
+                    if (sameTier) qualityCustom = false;
                     it.children.push_back({i18n::tr(kQualityLevels[i].label),
                                            kQualityMenuBase + i,
                                            true, false,
-                                           cfg.qualityLevel == kQualityLevels[i].value});
+                                           cfg.qualityLevel == kQualityLevels[i].value ||
+                                               sameTier});
                 }
                 it.children.push_back({"", 0, true, true, false});
-                // 当前值不等于任何预设档位时，勾打在「自定义」上 ——
-                // 光比档位会让滑块调出来的值一个勾都没有。
-                bool qualityCustom = true;
-                for (int i = 0; i < kQualityLevelCount; ++i)
-                    if (cfg.qualityLevel == kQualityLevels[i].value) qualityCustom = false;
+                // 没有任何档位区间覆盖当前值时才勾「自定义」。
                 it.children.push_back({i18n::tr("自定义（滑块）…"), MENU_QUALITY_CUSTOM,
                                        true, false, qualityCustom});
                 menu.push_back(std::move(it));

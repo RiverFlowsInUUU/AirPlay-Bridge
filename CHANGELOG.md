@@ -3,6 +3,20 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.100] - 2026-12-07
+
+**中文**
+
+### 修复
+
+- 音质子菜单的勾选与标题一致：标题显示「至臻」时勾也落在「至臻」，不再出现在「自定义（滑块）」上。
+
+**English**
+
+### Fixed
+
+- The quality submenu ticks the tier its title shows: with the title reading Maximum, the tick now sits on Maximum instead of Custom.
+
 ## [1.5.99] - 2026-12-07
 
 **中文**

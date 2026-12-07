@@ -76,7 +76,7 @@ Left- or right-click the tray icon:
 ────────────────
   Disconnect
   Devices  ›     ← devices found, Scan again, Hide devices, Capture from
-  Latency  200ms  ›
+  Latency  200 ms  ›
   Volume  45%  ›
   Quality  Maximum  ›
 ────────────────
@@ -98,7 +98,7 @@ When the rule is fine, **More settings › Connection check** says so.
 | Quality | Fast / Standard / High / Very high / Maximum | continuous slider (0–100) | on reconnect |
 | Standby when silent | 5 / 10 / 15 / 20 / 30 / 60 / 120 / 300 s | continuous slider (0–300) | immediately |
 
-Bold marks the default. Latency below 250 ms risks crackling; 250 ms is the
+Bold marks the default. Volume (45 %) and quality (Maximum, i.e. 100) sit on continuous values rather than preset steps, so the menu shows them as such. Latency below 250 ms risks crackling; 250 ms is the
 tested sweet spot and 130 ms is experimental. Standby at 0 turns it off.
 
 ## 🔇 No sound
