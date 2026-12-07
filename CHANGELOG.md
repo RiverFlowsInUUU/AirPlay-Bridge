@@ -3,6 +3,20 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.94] - 2026-12-07
+
+**中文**
+
+### 修复
+
+- 两秒内内容完全相同的通知不再重复弹出，连点档位或重连循环时不会刷出一串一样的气泡。
+
+**English**
+
+### Fixed
+
+- Notifications with identical text within two seconds are no longer repeated, so clicking a preset repeatedly or a reconnect loop no longer spams identical balloons.
+
 ## [1.5.93] - 2026-12-07
 
 **中文**

@@ -111,8 +111,7 @@ private:
     std::vector<std::pair<std::string, std::string>> lines_;
 };
 
-// tooltip 是否需要真的推一次 Shell_NotifyIcon。
-//
+// tooltip 是否需要真的推一次 Shell_NotifyIcon。//
 // 每次 NIM_MODIFY 都是一次到 Explorer 的跨进程调用。重连抖动时
 // onConnected/onStatus 会反复设成同样的文本，内容和当前已显示的一模一样，
 // 再推一次纯属浪费 —— 直接跳过。applied=false（还没成功推过）时必须推。
@@ -121,6 +120,23 @@ inline bool tooltipNeedsPush(const std::string& next,
                              bool applied) {
     if (!applied) return true;
     return next != current;
+}
+
+// 气泡是否需要真的弹：短时间内**完全相同**的文本不重复弹。
+//
+// 场景：用户在延迟/音量菜单里连点同一个档位，或重连循环里同一句提示
+// 反复触发 —— 右下角会连弹好几个一模一样的通知。窗口取 2 秒：
+// 足够吸收手抖连点，又不会把「隔一会儿又真的发生了一次」的提示吞掉。
+constexpr std::uint64_t kBalloonDedupMs = 2000;
+
+inline bool balloonNeedsShow(const std::string& text,
+                             const std::string& lastText,
+                             std::uint64_t lastMs,
+                             std::uint64_t nowMs,
+                             std::uint64_t windowMs = kBalloonDedupMs) {
+    if (text.empty()) return false;
+    if (text != lastText) return true;
+    return nowMs - lastMs >= windowMs;   // 同文本：窗口外仍然要弹
 }
 
 } // namespace fxchain

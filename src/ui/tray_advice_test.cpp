@@ -93,6 +93,13 @@ int main() {
     check(!tooltipNeedsPush("A", "A", true), "内容相同时跳过");
     check(tooltipNeedsPush("A", "B", true), "内容变化时推送");
 
+    // 气泡去重：2 秒内完全相同的文本不重复弹；换了文本或过了窗口都要弹。
+    check(balloonNeedsShow("A", "", 0, 1000), "首条必弹");
+    check(!balloonNeedsShow("A", "A", 1000, 1500), "窗口内同文本不弹");
+    check(balloonNeedsShow("B", "A", 1000, 1500), "文本变化要弹");
+    check(balloonNeedsShow("A", "A", 1000, 3000), "窗口外同文本再弹");
+    check(!balloonNeedsShow("", "A", 1000, 5000), "空文本不弹");
+
     std::printf("\n结果: %d/%d 通过，%d 失败\n",
                 checks - failures, checks, failures);
     return failures ? 1 : 0;

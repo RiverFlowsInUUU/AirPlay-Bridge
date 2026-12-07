@@ -264,6 +264,8 @@ struct TrayIcon::Impl {
     std::string tooltip;           // 已合成的 tooltip（状态 + 常驻提示）
     std::string tooltipBase;       // 调用方给的状态文本
     bool        tooltipApplied = false;   // 上一次合成结果是否已推给 Explorer
+    std::string lastBalloonText;          // 上一条气泡文本（去重用）
+    ULONGLONG   lastBalloonMs = 0;
     TrayAdvice  advice;            // 未检测到声卡 / 静音等常驻提示
     // 防重入：菜单弹出时 TrackPopupMenu 自带模态消息循环，
     // 期间若又有右键消息进来会再弹一层，可能把正在跑的会话拆掉。
@@ -499,6 +501,12 @@ void TrayIcon::setConnected(bool connected) {
 
 void TrayIcon::notify(const std::string& title, const std::string& text) {
     if (!valid()) return;
+    // 短时间内完全相同的文本不重复弹（连点档位、重连循环里的同一句提示）。
+    const ULONGLONG nowMs = GetTickCount64();
+    if (!balloonNeedsShow(text, d_->lastBalloonText, d_->lastBalloonMs, nowMs))
+        return;
+    d_->lastBalloonText = text;
+    d_->lastBalloonMs = nowMs;
     NOTIFYICONDATAW nid{};
     nid.cbSize = sizeof(nid);
     nid.hWnd = d_->hwnd;
