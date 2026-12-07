@@ -4214,6 +4214,9 @@ int main(int argc, char** argv) {
             std::printf("  请确认：接收端与电脑在同一网段；"
                         "若只是被菜单里的「隐藏设备」过滤掉了，"
                         "在「设备 › 隐藏设备」里能看到并恢复。\n");
+            // 另一条常被忽略的分支：网段通、但本机没有可用的输出端点
+            // （采不到声音也就谈不上推流）—— 指向能直接回答的那条命令。
+            std::printf("  也可运行 --audio-devices 查看本机音频端点与虚拟声卡状态。\n");
         } else {
             // 先给总数：用户贴这段给别人看时，「一共几台」是第一眼要的信息，
             // 数行数容易漏（尤其被隐藏设备过滤过之后）。
@@ -4341,6 +4344,11 @@ int main(int argc, char** argv) {
             Sleep(8);
         }
         sess.teardown();
+
+        // 命令行模式没有托盘、也没有「更多设置 › 日志」入口 ——
+        // 直接把路径打出来，用户不必去猜 %LOCALAPPDATA% 在哪。
+        std::printf("日志: %s\n", (appDataDir() + "bridge.log").c_str());
+        std::fflush(stdout);
 
         CoUninitialize();
         return 0;

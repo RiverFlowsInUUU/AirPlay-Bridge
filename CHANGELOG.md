@@ -3,6 +3,22 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.117] - 2026-12-07
+
+**中文**
+
+### 修改
+
+- `--console` 结束后在终端打印日志文件路径。
+- `--list` 找不到设备时，提示可用 `--audio-devices` 查看本机端点。
+
+**English**
+
+### Changed
+
+- `--console` prints the log file path when the session ends.
+- `--list` suggests `--audio-devices` when no device is found.
+
 ## [1.5.116] - 2026-12-07
 
 **中文**
