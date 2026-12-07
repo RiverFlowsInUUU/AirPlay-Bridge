@@ -2597,6 +2597,11 @@ struct Session {
     // 不是欠载。不区分的话，每个会话开头都会记一条「见底」，
     // 这条诊断立刻退化成噪音。进过一次数据之后再看 0，才是真的被抽干。
     bool ringPrimed = false;
+    // 会话统计（见 start()/teardown()）：时长、丢帧增量、削波增量。
+    bool      sessionActive = false;
+    long long sessionStartMs = 0;
+    uint64_t  sessionDroppedBase = 0;
+    uint64_t  sessionClippedBase = 0;
     std::unique_ptr<RaopSender>          sender;
     std::unique_ptr<WasapiCapture>       capture;
     // 采集侧重采样：把设备采样率转到 44100，
@@ -3096,6 +3101,13 @@ struct Session {
             return false;
         }
         running.store(true);
+        // 会话统计的起点：这次会话推了多久、期间丢了多少帧、削了多少样本。
+        // teardown() 结束时打一条摘要 —— 用户贴日志排查「偶尔爆音」时，
+        // 一条会话摘要比在一堆「累计 N」增量行里做减法可靠得多。
+        sessionStartMs = steadyNowMs();
+        sessionDroppedBase = g_ringDroppedFrames.load();
+        sessionClippedBase = g_clippedSamples.load();
+        sessionActive = true;
         return true;
     }
 
@@ -3383,6 +3395,17 @@ struct Session {
     }
 
     void teardown() {
+        // 会话摘要先打 —— 它读的是本次会话的基线，reset 之后就没了。
+        // 只在真的推过流（start() 成功过）时打，避免重连抖动时刷出一堆空会话。
+        if (sessionActive) {
+            sessionActive = false;
+            const long long ms = steadyNowMs() - sessionStartMs;
+            const uint64_t dropped = g_ringDroppedFrames.load() - sessionDroppedBase;
+            const uint64_t clipped = g_clippedSamples.load() - sessionClippedBase;
+            logLine("会话结束：时长 " + msToSecsText(ms) + " 秒" +
+                    "，丢帧 " + std::to_string(dropped) +
+                    " 帧，削波 " + std::to_string(clipped) + " 个样本");
+        }
         cleanupState.reset();
         stop();
         // ★ 必须清待机状态 —— 否则 standbyThread 仍是 joinable，

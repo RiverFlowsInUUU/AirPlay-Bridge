@@ -3,6 +3,20 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.98] - 2026-12-07
+
+**中文**
+
+### 修改
+
+- 每次连接结束时在日志里记一条摘要：本次时长、丢帧数、削波样本数。
+
+**English**
+
+### Changed
+
+- Each session now leaves one summary line in the log: its duration, dropped frames, and clipped samples.
+
 ## [1.5.97] - 2026-12-07
 
 **中文**
