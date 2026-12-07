@@ -3,6 +3,20 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.95] - 2026-12-07
+
+**中文**
+
+### 修改
+
+- 调节窗口拖动时不再重复转换档位评价文字，拖动更跟手。
+
+**English**
+
+### Changed
+
+- The adjustment window no longer re-converts the grade label while dragging, so dragging feels smoother.
+
 ## [1.5.94] - 2026-12-07
 
 **中文**

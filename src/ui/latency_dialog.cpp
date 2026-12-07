@@ -125,6 +125,11 @@ struct DialogState {
 
     // 固定文案的宽字符缓存（创建时算一次，paint 直接用）。
     std::wstring wHint, wApply, wCancel;
+
+    // 档位评价的缓存：同一数值重复重绘时不再转换、不再分配。
+    std::wstring wGrade;
+    int  gradeValue = 0;
+    bool gradeValid = false;
 };
 
 int dpiOf(HWND hwnd) {
@@ -350,8 +355,16 @@ void paint(HWND hwnd, DialogState& st) {
     if (st.spec->grade) {
         const char* g = st.spec->grade(st.value);
         if (g && *g) {
+            // 评价文案只在「数值真的变了」时才会变，而同一个数值在拖动
+            // 过程中会被重绘很多次（鼠标每移动一像素一次）。缓存上一次的
+            // 转换结果，避免逐帧做 UTF-8→UTF-16 分配。
+            if (!st.gradeValid || st.gradeValue != st.value) {
+                st.wGrade = utf8ToWide(g);
+                st.gradeValue = st.value;
+                st.gradeValid = true;
+            }
             RECT rg{pad, s(dpi, 82), st.w - pad, s(dpi, 106)};
-            drawTextIn(mem, utf8ToWide(g), rg, st.fGrade, kAccent,
+            drawTextIn(mem, st.wGrade, rg, st.fGrade, kAccent,
                        DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         }
     }
