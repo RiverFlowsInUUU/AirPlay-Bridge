@@ -104,6 +104,24 @@ struct DialogState {
     HFONT fValue = nullptr, fGrade = nullptr, fSmall = nullptr;
     bool hotApply = false, hotCancel = false;
     bool dragging = false;
+
+    // ★ 复用的 GDI 资源。
+    //
+    //   拖动滑块时每次鼠标移动都要整窗重绘（60~120 次/秒）。原实现在
+    //   paint() 里每次都 CreateCompatibleDC + CreateCompatibleBitmap
+    //   （460x292 的全尺寸位图，约 500KB）+ 若干画刷画笔，再逐个删掉 ——
+    //   纯 GDI 对象churn。现在把双缓冲和主题画刷缓存下来，只在尺寸 /
+    //   DPI / 深浅色变化时重建；窗口销毁时统一释放。
+    HDC     memDc = nullptr;
+    HBITMAP memBmp = nullptr;
+    int     memW = 0, memH = 0;
+    HBRUSH  bgBrush = nullptr;
+    HBRUSH  trackBrush = nullptr;
+    HBRUSH  btnFillBrush = nullptr;
+    HPEN    borderPen = nullptr;
+    HBRUSH  whiteBrush = nullptr;
+    HPEN    accentPen = nullptr;
+    int     accentPenPx = 0;    // 画笔宽度随 DPI 变，变了就重建
 };
 
 int dpiOf(HWND hwnd) {
@@ -157,6 +175,23 @@ void strokeRound(HDC dc, const RECT& r, int radius, COLORREF color) {
     DeleteObject(pen);
 }
 
+// 复用画刷/画笔的版本：拖动重绘时不再每次创建销毁 GDI 对象。
+void FillRoundCached(HDC dc, const RECT& r, int radius, HBRUSH br) {
+    HGDIOBJ ob = SelectObject(dc, br);
+    HGDIOBJ op = SelectObject(dc, GetStockObject(NULL_PEN));
+    RoundRect(dc, r.left, r.top, r.right, r.bottom, radius * 2, radius * 2);
+    SelectObject(dc, op);
+    SelectObject(dc, ob);
+}
+
+void StrokeRoundCached(HDC dc, const RECT& r, int radius, HPEN pen) {
+    HGDIOBJ ob = SelectObject(dc, GetStockObject(NULL_BRUSH));
+    HGDIOBJ op = SelectObject(dc, pen);
+    RoundRect(dc, r.left, r.top, r.right, r.bottom, radius * 2, radius * 2);
+    SelectObject(dc, op);
+    SelectObject(dc, ob);
+}
+
 void drawTextIn(HDC dc, const std::wstring& s, const RECT& r, HFONT f,
                 COLORREF color, UINT flags) {
     HGDIOBJ of = SelectObject(dc, f);
@@ -168,6 +203,55 @@ void drawTextIn(HDC dc, const std::wstring& s, const RECT& r, HFONT f,
 }
 
 int s(int dpi, int px) { return MulDiv(px, dpi, 96); }
+
+// ---- 缓存的 GDI 资源：按需重建、统一释放 ----
+
+// 主题相关的画刷：深浅色切换时必须重建，否则窗口会「半黑半白」。
+void ensureThemeBrushes(DialogState& st) {
+    const Theme th = themeFor(st.dark);
+    if (!st.bgBrush)        st.bgBrush        = CreateSolidBrush(th.bg);
+    if (!st.trackBrush)     st.trackBrush     = CreateSolidBrush(th.track);
+    if (!st.btnFillBrush)   st.btnFillBrush   = CreateSolidBrush(th.btnFill);
+    if (!st.borderPen)      st.borderPen      = CreatePen(PS_SOLID, 1, th.btnBorder);
+    if (!st.whiteBrush)     st.whiteBrush     = CreateSolidBrush(RGB(0xFF, 0xFF, 0xFF));
+    const int penPx = s(st.dpi, 2);
+    if (!st.accentPen || st.accentPenPx != penPx) {
+        if (st.accentPen) DeleteObject(st.accentPen);
+        st.accentPen = CreatePen(PS_SOLID, penPx > 0 ? penPx : 1, kAccent);
+        st.accentPenPx = penPx;
+    }
+}
+
+void releaseThemeBrushes(DialogState& st) {
+    for (HBRUSH* b : {&st.bgBrush, &st.trackBrush, &st.btnFillBrush,
+                      &st.whiteBrush}) {
+        if (*b) { DeleteObject(*b); *b = nullptr; }
+    }
+    if (st.borderPen) { DeleteObject(st.borderPen); st.borderPen = nullptr; }
+    if (st.accentPen) { DeleteObject(st.accentPen); st.accentPen = nullptr; }
+    st.accentPenPx = 0;
+}
+
+// 双缓冲画布：尺寸不变就复用。
+void ensureSurface(DialogState& st, HDC dc, int w, int h) {
+    if (st.memDc && st.memW == w && st.memH == h) return;
+    if (st.memBmp) { DeleteObject(st.memBmp); st.memBmp = nullptr; }
+    if (st.memDc)  { DeleteDC(st.memDc); st.memDc = nullptr; }
+    st.memW = st.memH = 0;
+    if (w <= 0 || h <= 0) return;
+    st.memDc = CreateCompatibleDC(dc);
+    if (!st.memDc) return;
+    st.memBmp = CreateCompatibleBitmap(dc, w, h);
+    if (!st.memBmp) { DeleteDC(st.memDc); st.memDc = nullptr; return; }
+    st.memW = w;
+    st.memH = h;
+}
+
+void releaseSurface(DialogState& st) {
+    if (st.memBmp) { DeleteObject(st.memBmp); st.memBmp = nullptr; }
+    if (st.memDc)  { DeleteDC(st.memDc); st.memDc = nullptr; }
+    st.memW = st.memH = 0;
+}
 
 int trackLeft(const DialogState& st)  { return st.pad; }
 int trackRight(const DialogState& st) { return st.w - st.pad; }
@@ -238,15 +322,19 @@ void paint(HWND hwnd, DialogState& st) {
     RECT rc{};
     GetClientRect(hwnd, &rc);
 
-    // 双缓冲，避免拖动时闪
-    HDC mem = CreateCompatibleDC(dc);
-    HBITMAP bmp = CreateCompatibleBitmap(dc, rc.right, rc.bottom);
-    HGDIOBJ oldBmp = SelectObject(mem, bmp);
+    // 双缓冲，避免拖动时闪。画布与画刷都是缓存的（见 ensureSurface），
+    // 拖动重绘不再每次创建/销毁全尺寸位图和一堆 GDI 对象。
+    ensureSurface(st, dc, rc.right, rc.bottom);
+    ensureThemeBrushes(st);
+    if (!st.memDc || !st.memBmp) {   // 资源创建失败：直接结束这次绘制
+        EndPaint(hwnd, &ps);
+        return;
+    }
+    HDC mem = st.memDc;
+    HGDIOBJ oldBmp = SelectObject(mem, st.memBmp);
 
     const Theme th = themeFor(st.dark);
-    HBRUSH bg = CreateSolidBrush(th.bg);
-    FillRect(mem, &rc, bg);
-    DeleteObject(bg);
+    FillRect(mem, &rc, st.bgBrush);
 
     const int dpi = st.dpi, pad = st.pad;
 
@@ -269,7 +357,7 @@ void paint(HWND hwnd, DialogState& st) {
     const int cy = st.trackY, L = trackLeft(st), R = trackRight(st);
     const int half = st.trackH / 2;
     RECT trackR{L, cy - half, R, cy + half};
-    fillRound(mem, trackR, half, th.track);
+    FillRoundCached(mem, trackR, half, st.trackBrush);
 
     const int tx = xFromValue(st);
     if (tx > L) {
@@ -279,15 +367,11 @@ void paint(HWND hwnd, DialogState& st) {
 
     // 滑块头：白底 + 主色描边，两种主题下都清楚
     const int tr = st.thumbR;
-    HBRUSH wb = CreateSolidBrush(RGB(0xFF, 0xFF, 0xFF));
-    HGDIOBJ ob = SelectObject(mem, wb);
-    HPEN pen = CreatePen(PS_SOLID, s(dpi, 2), kAccent);
-    HGDIOBJ op = SelectObject(mem, pen);
+    HGDIOBJ ob = SelectObject(mem, st.whiteBrush);
+    HGDIOBJ op = SelectObject(mem, st.accentPen);
     Ellipse(mem, tx - tr, cy - tr, tx + tr, cy + tr);
     SelectObject(mem, op);
     SelectObject(mem, ob);
-    DeleteObject(pen);
-    DeleteObject(wb);
 
     // 两端刻度值（同样按显示单位换算：待机那项就是 5.0 / 10.0）
     RECT rmin{pad, s(dpi, 166), st.w / 2, s(dpi, 186)};
@@ -306,8 +390,9 @@ void paint(HWND hwnd, DialogState& st) {
 
     // 按钮
     RECT ba = st.btnApply, bc = st.btnCancel;
-    fillRound(mem, bc, s(dpi, 6), st.hotCancel ? th.track : th.btnFill);
-    strokeRound(mem, bc, s(dpi, 6), th.btnBorder);
+    FillRoundCached(mem, bc, s(dpi, 6),
+                    st.hotCancel ? st.trackBrush : st.btnFillBrush);
+    StrokeRoundCached(mem, bc, s(dpi, 6), st.borderPen);
     drawTextIn(mem, i18n::trw("取消").c_str(), bc, st.fGrade, th.btnText,
                DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
@@ -320,8 +405,6 @@ void paint(HWND hwnd, DialogState& st) {
 
     BitBlt(dc, 0, 0, rc.right, rc.bottom, mem, 0, 0, SRCCOPY);
     SelectObject(mem, oldBmp);
-    DeleteObject(bmp);
-    DeleteDC(mem);
     EndPaint(hwnd, &ps);
 }
 
@@ -433,6 +516,9 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (st && lp != 0 &&
                 lstrcmpW(reinterpret_cast<LPCWSTR>(lp), L"ImmersiveColorSet") == 0) {
                 st->dark = darkmode::isDark();
+                // 画刷按主题缓存：换主题必须先释放，否则旧色画刷继续用，
+                // 窗口会一半新色一半旧色。
+                releaseThemeBrushes(*st);
                 setDarkTitleBar(hwnd, st->dark);
                 InvalidateRect(hwnd, nullptr, FALSE);
             }
@@ -530,6 +616,10 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 if (st->fGrade) DeleteObject(st->fGrade);
                 if (st->fSmall) DeleteObject(st->fSmall);
                 st->fValue = st->fGrade = st->fSmall = nullptr;
+                // 缓存的画布与画刷也要在这里释放 —— 它们活到窗口销毁为止，
+                // 漏掉就是每个滑块窗口泄漏一张全尺寸位图 + 若干 GDI 对象。
+                releaseSurface(*st);
+                releaseThemeBrushes(*st);
             }
             // 正常关闭不投递 WM_QUIT：外层是 PeekMessage(hwnd) 的托盘循环，
             // 线程级 WM_QUIT 不会被它消费，反而会打断下一次菜单/滑块。

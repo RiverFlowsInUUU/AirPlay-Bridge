@@ -3,6 +3,20 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.87] - 2026-12-07
+
+**中文**
+
+### 修改
+
+- 滑块窗口把双缓冲画布与主题画刷改为复用，拖动重绘不再每次创建全尺寸位图和多个 GDI 对象。
+
+**English**
+
+### Changed
+
+- The slider window now reuses its double-buffer canvas and theme brushes, so dragging no longer recreates a full-size bitmap and several GDI objects on every repaint.
+
 ## [1.5.86] - 2026-12-07
 
 **中文**
