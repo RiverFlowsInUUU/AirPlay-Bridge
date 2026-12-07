@@ -2624,6 +2624,8 @@ struct Session {
     uint64_t  sessionClippedBase = 0;
     long long sessionLowFrames = -1;   // -1 = 本次会话没采到水位
     uint64_t  sessionEmptyTicks = 0;   // 本次会话「环被抽干」的轮数
+    // 命令行模式：摘要同时打到 stdout（那里没有托盘，也看不到日志文件）。
+    bool      echoSummaryToStdout = false;
     std::unique_ptr<RaopSender>          sender;
     std::unique_ptr<WasapiCapture>       capture;
     // 采集侧重采样：把设备采样率转到 44100，
@@ -3465,16 +3467,24 @@ struct Session {
                     dropText += std::string("（占 ") + pct + "）";
                 }
             }
-            logLine("会话结束：时长 " + durationText(ms) +
-                    "，丢帧 " + dropText +
-                    "，削波 " + std::to_string(clipped) + " 次" +
-                    "，最低水位 " + lowText +
-                    // 见底轮数单独给：最低水位只记「多低」，不记「多频繁」；
-                    // 偶发一次见底和持续贴着 0 走是两种完全不同的病。
-                    // 见底**时长**比「多少轮」直观：轮数是 8ms 节拍的内部单位，
-                    // 用户看到「见底 375 次」根本判断不出严重程度。
-                    "，见底 " + std::to_string(sessionEmptyTicks * 8) + " ms" +
-                    "，原因 " + why);
+            // 见底轮数单独给：最低水位只记「多低」，不记「多频繁」；
+            // 偶发一次见底和持续贴着 0 走是两种完全不同的病。
+            // 见底**时长**比「多少轮」直观：轮数是 8ms 节拍的内部单位，
+            // 用户看到「见底 375 次」根本判断不出严重程度。
+            const std::string summary =
+                "会话结束：时长 " + durationText(ms) +
+                "，丢帧 " + dropText +
+                "，削波 " + std::to_string(clipped) + " 次" +
+                "，最低水位 " + lowText +
+                "，见底 " + std::to_string(sessionEmptyTicks * 8) + " ms" +
+                "，原因 " + why;
+            logLine(summary);
+            // 命令行模式没有托盘：用户既看不到 tooltip，也不会去翻
+            // %LOCALAPPDATA% 下的日志文件 —— 同一条摘要也打到 stdout。
+            if (echoSummaryToStdout) {
+                std::printf("%s\n", summary.c_str());
+                std::fflush(stdout);
+            }
         }
         cleanupState.reset();
         stop();
@@ -4147,10 +4157,15 @@ int main(int argc, char** argv) {
     }
     if (wantList) {
         std::printf("扫描中...\n");
+        // 扫描耗时一起报：用户说「扫描很慢」时，第一个要确认的是
+        // 到底慢在扫描（网段/接收端）还是慢在后面的握手。
+        const ULONGLONG listT0 = GetTickCount64();
         auto all = discoverAirPlayDevices(3000);
+        const ULONGLONG listScanMs = GetTickCount64() - listT0;
         auto devs = filterDevices(all, cfg);
         if (devs.empty()) {
-            std::printf("没有发现设备。\n");
+            std::printf("没有发现设备（扫描耗时 %llu ms）。\n",
+                        static_cast<unsigned long long>(listScanMs));
             // 空白结论最容易让人以为程序坏了 —— 给一句能往下走的提示。
             // 排查顺序有讲究：网段不通和「被隐藏」是两种完全不同的原因，
             // 后者在菜单里点两下就能确认，所以放前面。
@@ -4160,7 +4175,8 @@ int main(int argc, char** argv) {
         } else {
             // 先给总数：用户贴这段给别人看时，「一共几台」是第一眼要的信息，
             // 数行数容易漏（尤其被隐藏设备过滤过之后）。
-            std::printf("共 %zu 台设备：\n", devs.size());
+            std::printf("共 %zu 台设备（扫描耗时 %llu ms）：\n", devs.size(),
+                        static_cast<unsigned long long>(listScanMs));
             // 过滤提示：这里用的是 filterDevices 的结果，被「隐藏设备」挡掉的
             // 不会出现。不写这一句时，用户会觉得「明明扫到了却不在列表里」。
             // 说「配置里隐藏了 N 台」而不是「过滤掉 N 台」：隐藏列表记的是
@@ -4237,6 +4253,8 @@ int main(int argc, char** argv) {
         //   托盘模式一直是给的，只有 console / 直连 IP 这条路漏了
         //   （2026-10-23 外部审查 P2-3，此后连续四轮挂在待办第一位）。
         sess.cfgPath = cfgPath;
+        // 命令行模式：会话摘要也打到 stdout，见 Session::teardown。
+        sess.echoSummaryToStdout = true;
         sess.onStatus = [](const std::string& s) {
             std::printf(">> %s\n", s.c_str());
             std::fflush(stdout);

@@ -978,7 +978,7 @@ def _levels_from_readme(md, row_label):
             cells = [c.replace("*", "").strip() for c in cols[1].split("/")]
             out = []
             for c in cells:
-                c = c.replace("ms", "").replace("%", "").strip()
+                c = c.replace("ms", "").replace("%", "").replace("秒", "").strip()
                 if c in ("静音", "Off", ""):
                     out.append(0)
                 elif re.fullmatch(r"\d+", c):
@@ -1021,6 +1021,61 @@ if _pitfalls_md:
     else:
         ok("PITFALLS 变量名",
            "%d 个 g_ 变量都能在源码里找到（%s）" % (len(_g_names), " ".join(_g_names)))
+
+# ㉚ README 的「无极滑块范围」与待机档位必须与代码一致。
+#
+#   表格第三列写着「100–300」「0–100」，用户据此判断能不能调到某个值；
+#   待机档位列表同理。这两处都改过（档位表加过 30/60/120/300），
+#   而 README 是否跟上只能靠人眼 —— 所以机械比一次。
+def _range_from_readme(md, row_label):
+    for line in md.splitlines():
+        if line.startswith("| " + row_label + " |"):
+            cols = [c.strip() for c in line.strip().strip("|").split("|")]
+            if len(cols) < 3:
+                return None
+            m = re.match(r"(\d+)\s*[–—-]\s*(\d+)", cols[2])
+            if m:
+                return (int(m.group(1)), int(m.group(2)))
+            return None
+    return None
+
+
+def _range_from_cpp(src, func_marker):
+    i = src.find(func_marker)
+    if i < 0:
+        return None
+    j = src.find("showSliderDialog", i)
+    if j < 0:
+        j = len(src)
+    block = src[i:j]
+    mn = re.search(r"spec\.minValue\s*=\s*(\d+)", block)
+    mx = re.search(r"spec\.maxValue\s*=\s*(\d+)", block)
+    if not mn or not mx:
+        return None
+    return (int(mn.group(1)), int(mx.group(1)))
+
+
+_dlg = read("src/ui/latency_dialog.cpp") or ""
+_std_code = [t // 10 for t in _levels_from_cpp(_bridge, "kStandbyLevels")]
+_std_doc = _levels_from_readme(_readme_zh, "无声音时待机")
+_range_problems = []
+for _label, _marker in (("延迟", "int showLatencyDialog"),
+                        ("音量", "int showVolumeDialog")):
+    _doc_r = _range_from_readme(_readme_zh, _label)
+    _code_r = _range_from_cpp(_dlg, _marker)
+    if _code_r and _doc_r != _code_r:
+        _range_problems.append("%s 滑块范围 README=%s 代码=%s"
+                               % (_label, _doc_r, _code_r))
+if _std_code and _std_doc != _std_code:
+    _range_problems.append("待机档位 README=%s 代码=%s" % (_std_doc, _std_code))
+if _range_problems:
+    for _p in _range_problems:
+        fail("README 范围一致", _p + "（改范围/档位后记得同步 README）")
+else:
+    ok("README 范围一致",
+       "延迟 %s / 音量 %s / 待机档位 %s 与代码一致"
+       % (_range_from_readme(_readme_zh, "延迟"),
+          _range_from_readme(_readme_zh, "音量"), _std_code))
 
 # ---------------------------------------------------------------- 输出
 

@@ -193,7 +193,9 @@ inline void printAudioDevices(const std::string& captureId = std::string()) {
         CoTaskMemFree(fmt);
     }
 
-    audioOut("\n=== 活动输入设备 ===\n");
+    // 输入设备与串流采集无关（本程序采的是**输出端点的环回**），
+    // 列出来只是完整起见 —— 加一句说明，免得用户以为要在这里选麦克风。
+    audioOut("\n=== 活动输入设备（仅供参照，串流不使用） ===\n");
     ComPtr<IMMDeviceCollection> caps;
     if (SUCCEEDED(en->EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE, &caps))) {
         UINT32 cn = 0;

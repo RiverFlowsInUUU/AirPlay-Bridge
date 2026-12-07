@@ -3,6 +3,24 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.111] - 2026-12-07
+
+**中文**
+
+### 修改
+
+- `--console` 模式退出时在终端打印会话摘要，不再只有日志文件里有。
+- `--list` 报告扫描耗时，便于判断「扫描慢」发生在哪一步。
+- `--audio-devices` 的输入设备一段标注「串流不使用」，避免误以为要选麦克风。
+
+**English**
+
+### Changed
+
+- `--console` prints the session summary to the terminal instead of only in the log file.
+- `--list` reports how long the scan took.
+- The input-device section of `--audio-devices` is labelled as not used for streaming.
+
 ## [1.5.110] - 2026-12-07
 
 **中文**
