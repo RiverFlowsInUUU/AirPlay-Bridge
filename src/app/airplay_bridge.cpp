@@ -4161,6 +4161,14 @@ int main(int argc, char** argv) {
             // 先给总数：用户贴这段给别人看时，「一共几台」是第一眼要的信息，
             // 数行数容易漏（尤其被隐藏设备过滤过之后）。
             std::printf("共 %zu 台设备：\n", devs.size());
+            // 过滤提示：这里用的是 filterDevices 的结果，被「隐藏设备」挡掉的
+            // 不会出现。不写这一句时，用户会觉得「明明扫到了却不在列表里」。
+            // 说「配置里隐藏了 N 台」而不是「过滤掉 N 台」：隐藏列表记的是
+            // deviceId，被隐藏的那台此刻未必在网段内，说成「过滤掉」会虚报。
+            if (!cfg.ignoredDeviceIds.empty()) {
+                std::printf("  （配置里隐藏了 %zu 台设备，不在上面的列表里）\n",
+                            cfg.ignoredDeviceIds.size());
+            }
         }
         for (auto& d : devs) {
             // 固件 + 能力位一起打：--list 本来就是诊断入口，

@@ -219,6 +219,10 @@ inline void printAudioDevices(const std::string& captureId = std::string()) {
     }
     // 指明去哪改：诊断输出只回答「现在是什么」，改要在菜单里做。
     audioOut("  （可在托盘菜单「设备 › 采集设备」里切换）\n");
+
+    // 输出位置的提示：从没有控制台的父进程（双击、计划任务）拉起时，
+    // 终端里看不到这段，唯一能看的地方就是这个日志文件。
+    audioOut("\n输出同时写入: %s\n", audioDevLogPath().c_str());
 }
 
 } // namespace fxchain

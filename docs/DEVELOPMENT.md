@@ -171,6 +171,7 @@ airplay_bridge --console                   命令行模式（有控制台）
 `%LOCALAPPDATA%\AirPlayBridge\audio-devices.log`（见 [AGENTS.md C8](../AGENTS.md)）。
 
 日志：`%LOCALAPPDATA%\AirPlayBridge\bridge.log`。
+轮转时上一份会保留为同目录下的 `bridge.log.old`（见 [RULES.md](RULES.md) C6b）。
 启动时打一行「已加载设置: ...」，可用于确认配置是否按预期读入。
 清理策略见 [AGENTS.md C6b](../AGENTS.md)。
 

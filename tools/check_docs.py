@@ -1006,6 +1006,22 @@ else:
     ok("README 档位一致",
        "延迟 %s / 音量 %s 与代码一致" % (_lat_code, _vol_code))
 
+# ㉙ PITFALLS 里点名的全局变量必须仍然存在。
+#
+#   踩坑记录经常靠「某某变量在哪儿、为什么会这样」来讲清楚一件事。
+#   变量改名/删除后，这些说明会变成指路到空气里的话 —— 而文档不会报错。
+#   这里只核对 `g_` 前缀的全局量（命名稳定、误报低）。
+_pitfalls_md = read("docs/PITFALLS.md") or ""
+if _pitfalls_md:
+    _g_names = sorted(set(re.findall(r"\bg_[A-Za-z0-9_]+", _pitfalls_md)))
+    _g_missing = [n for n in _g_names if n not in _blob]
+    if _g_missing:
+        for _n in _g_missing[:8]:
+            fail("PITFALLS 变量名", "%s 在源码里找不到（改名/删除后要同步文档）" % _n)
+    else:
+        ok("PITFALLS 变量名",
+           "%d 个 g_ 变量都能在源码里找到（%s）" % (len(_g_names), " ".join(_g_names)))
+
 # ---------------------------------------------------------------- 输出
 
 print("")

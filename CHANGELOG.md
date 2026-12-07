@@ -3,6 +3,22 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.110] - 2026-12-07
+
+**中文**
+
+### 修改
+
+- `--list` 在有隐藏设备时说明「配置里隐藏了 N 台」，避免以为被漏扫。
+- `--audio-devices` 末尾给出输出文件的完整路径。
+
+**English**
+
+### Changed
+
+- `--list` now notes how many devices are hidden by configuration, so they are not mistaken for scan misses.
+- `--audio-devices` ends with the full path of its output file.
+
 ## [1.5.109] - 2026-12-07
 
 **中文**
