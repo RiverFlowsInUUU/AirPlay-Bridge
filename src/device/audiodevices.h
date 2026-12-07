@@ -117,7 +117,12 @@ inline std::string audioDevName(IMMDevice* d) {
     return out;
 }
 
-inline void printAudioDevices() {
+// captureId：当前生效的采集端点 id（UTF-8，空 = 跟随系统默认输出设备）。
+//
+// 为什么要传进来：这份输出是「采不到声音」时的第一手材料，而它原来只列
+// 系统里有哪些端点 —— 用户指定过采集设备、或程序处在接管模式下采的和
+// 他以为的不是同一个时，列表里看不出**程序到底在采哪个**，只能靠猜。
+inline void printAudioDevices(const std::string& captureId = std::string()) {
     ComPtr<IMMDeviceEnumerator> en;
     if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
                                 IID_PPV_ARGS(&en)))) {
@@ -148,11 +153,28 @@ inline void printAudioDevices() {
 
     UINT32 n = 0;
     coll->GetCount(&n);
+    bool captureMarked = false;
     for (UINT32 i = 0; i < n; ++i) {
         ComPtr<IMMDevice> dev;
         if (FAILED(coll->Item(i, &dev))) continue;
 
-        audioOut("  %s\n", audioDevName(dev.Get()).c_str());
+        // 端点 id 与配置里存的是同一串（{0.0.0.00000000}.{GUID}），
+        // 用来给「当前采集端点」打标记。
+        std::string thisId;
+        {
+            LPWSTR wid = nullptr;
+            if (SUCCEEDED(dev->GetId(&wid)) && wid) {
+                char b[512] = {};
+                WideCharToMultiByte(CP_UTF8, 0, wid, -1, b, 511, nullptr, nullptr);
+                thisId = b;
+                CoTaskMemFree(wid);
+            }
+        }
+        const bool isCapture = !captureId.empty() && thisId == captureId;
+        if (isCapture) captureMarked = true;
+
+        audioOut("  %s%s\n", audioDevName(dev.Get()).c_str(),
+                 isCapture ? "    ← 当前采集" : "");
 
         ComPtr<IAudioClient> client;
         if (FAILED(dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, &client))) {
@@ -181,6 +203,19 @@ inline void printAudioDevices() {
             if (SUCCEEDED(caps->Item(i, &dev)))
                 audioOut("  %s\n", audioDevName(dev.Get()).c_str());
         }
+    }
+
+    // 一句话结论，省得用户自己在上面那堆里找「程序到底采的是哪个」。
+    audioOut("\n=== 当前采集端点 ===\n");
+    if (captureId.empty()) {
+        audioOut("  跟随系统默认输出设备（未指定）\n");
+    } else if (captureMarked) {
+        audioOut("  指定端点已在活动输出设备中标出（← 当前采集）\n");
+    } else {
+        // 指定了但不在活动列表里：常见于端点被拔出/禁用，或换了设备后
+        // GUID 变了 —— 这正是「显示已连接但没声音」的典型原因。
+        audioOut("  指定的端点当前不在活动设备列表中（可能已被拔出或禁用）\n");
+        audioOut("  id: %s\n", captureId.c_str());
     }
 }
 

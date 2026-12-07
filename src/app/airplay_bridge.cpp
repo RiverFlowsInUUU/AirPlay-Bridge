@@ -4059,7 +4059,9 @@ int main(int argc, char** argv) {
 
     // ---- 一次性命令 ----
     if (wantAudioDevices || !setDefaultArg.empty()) {
-        printAudioDevices();
+        // 把当前采集端点一起传进去：诊断输出要能回答「程序在采哪个」，
+        // 而不只是「系统里有哪些」。
+        printAudioDevices(getCaptureDeviceId());
         if (!setDefaultArg.empty()) {
             audioOut("\n");
             if (setDefaultRenderDevice(setDefaultArg)) {

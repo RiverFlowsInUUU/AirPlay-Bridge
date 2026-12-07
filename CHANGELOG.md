@@ -3,6 +3,20 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.104] - 2026-12-07
+
+**中文**
+
+### 修改
+
+- `--audio-devices` 标出当前采集端点；指定的端点已不在活动设备列表时明确说明。
+
+**English**
+
+### Changed
+
+- `--audio-devices` marks the current capture endpoint and says so explicitly when the configured endpoint is no longer among active devices.
+
 ## [1.5.103] - 2026-12-07
 
 **中文**
