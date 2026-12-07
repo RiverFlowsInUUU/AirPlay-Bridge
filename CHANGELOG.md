@@ -3,6 +3,20 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.115] - 2026-12-07
+
+**中文**
+
+### 修改
+
+- `--volume` 在文档里写明「写进配置、对下一次连接生效」，避免误以为会改当前会话。
+
+**English**
+
+### Changed
+
+- The documentation for `--volume` now states that it writes the config and applies from the next connection.
+
 ## [1.5.114] - 2026-12-07
 
 **中文**

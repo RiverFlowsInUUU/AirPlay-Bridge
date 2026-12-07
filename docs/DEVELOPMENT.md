@@ -155,7 +155,7 @@ netsh advfirewall firewall delete rule name="APB-BLOCK-TEST"
 | `--clean-firewall-rules` | 删掉指向已失效文件的放行规则（同上） |
 | `--uninstall-cleanup` | 卸载前的系统集成清理（安装程序调，豁免单实例检测） |
 | `--quiet` | 配合上面几个用：不弹提示框，只写日志 |
-| `--volume <n>` | 直设音量百分比 |
+| `--volume <n>` | 直设音量百分比（写进配置；对**下一次连接**生效，当前会话请用菜单） |
 
 `--fix-firewall` / `--clean-firewall-rules` / `--uninstall-cleanup` / `--audio-devices`
 **豁免单实例检测** —— 否则安装在程序正开着时会静默失败。

@@ -1170,6 +1170,24 @@ else:
        "文档提到的 %d 个参数都能在源码里找到（%s）"
        % (len(_doc_params), " ".join(sorted(_doc_params))))
 
+# ㊴ 反向也要一致：源码解析的公开参数，文档表里要有。
+#
+#   上一条防的是「文档写了但没实现」，这条防「实现了但没文档」。
+#   后者更隐蔽：用户永远不知道有这个开关，而维护者也容易忘。
+#   只看「形如 a == "--xxx"」的解析分支（内部提权入口另有白名单）。
+_PARAM_DOC_ONLY = {"--quiet", "--fix-firewall", "--clean-firewall-rules",
+                   "--uninstall-cleanup", "--last"}
+_impl_params = set(re.findall(r'==\s*"(--[a-z][a-z0-9-]{2,})"', _cpp))
+_impl_missing_doc = sorted(p for p in _impl_params
+                           if p not in _doc_params and p not in _PARAM_DOC_ONLY)
+if _impl_missing_doc:
+    for _p in _impl_missing_doc[:8]:
+        fail("参数文档覆盖", "源码解析了 %s，但文档里没写" % _p)
+else:
+    ok("参数文档覆盖",
+       "%d 个公开参数都在文档里（%s）"
+       % (len(_impl_params), " ".join(sorted(_impl_params))))
+
 # ---------------------------------------------------------------- 输出
 
 print("")
