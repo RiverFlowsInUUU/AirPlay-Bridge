@@ -2030,7 +2030,11 @@ std::atomic<uint64_t> g_ringDroppedFrames{0};   // 推不进环、被丢掉的**
 // ↑ 单位是帧，不是样本。ring 里存的是交错样本（帧数 x 2），
 //   加进这里之前必须先换算 —— 2026-10-18 之前一直加的是样本数，
 //   于是日志「累计 N 帧」立体声下虚报一倍。
-std::atomic<uint64_t> g_clippedSamples{0};      // 峰值触顶（可能削波）的样本数
+std::atomic<uint64_t> g_clippedSamples{0};
+// ↑ 名字里的 "Samples" 是历史遗留：实际计的是**峰值触顶的采集块数**
+//   （每个回调块里只要出现 >= 32700 的样本就 +1），不是逐样本计数。
+//   日志与会话摘要一律按「次」表述，不要写成「个样本」——那是错的。
+//   （2026-12-07 复查：会话摘要里曾写成「削波 N 个样本」，已改）
 // 诊断用：本窗口内采集到的最大峰值。
 // 排查「杂音/爆音」时必须知道**采集侧到底有多大电平** ——
 // 如果一直是 0 或接近 0，那问题在采集（比如把音频送到一个没接设备的
@@ -3422,7 +3426,7 @@ struct Session {
                     : (std::to_string(sessionLowFrames * 1000 / 44100) + " ms");
             logLine("会话结束：时长 " + durationText(ms) +
                     "，丢帧 " + std::to_string(dropped) +
-                    " 帧，削波 " + std::to_string(clipped) + " 个样本" +
+                    " 帧，削波 " + std::to_string(clipped) + " 次" +
                     "，最低水位 " + lowText);
         }
         cleanupState.reset();
@@ -5471,8 +5475,12 @@ int main(int argc, char** argv) {
                 const uint64_t dNow = g_ringDroppedFrames.load();
                 const uint64_t cNow = g_clippedSamples.load();
                 if (dNow != lastDropped) {
-                    logLine("音频丢帧：累计 " + std::to_string(dNow) +
-                            " 帧推不进缓冲环（音频不连续，会造成爆音）");
+                    // 带「本轮增量」：累计值只说明历史总量，而看日志的人
+                    // 想知道的是「这一段又丢了多少」——原来得自己做减法，
+                    // 而且跨轮次还会把中间没记录的部分算错。
+                    logLine("音频丢帧：本轮 +" + std::to_string(dNow - lastDropped) +
+                            " 帧（累计 " + std::to_string(dNow) +
+                            " 帧推不进缓冲环，音频不连续会造成爆音）");
                     lastDropped = dNow;
                 }
 
@@ -5633,8 +5641,9 @@ int main(int argc, char** argv) {
                 }
 
                 if (cNow != lastClipped) {
-                    logLine("音频削波：累计 " + std::to_string(cNow) +
-                            " 次峰值触顶（系统混音可能过载，会产生失真）");
+                    logLine("音频削波：本轮 +" + std::to_string(cNow - lastClipped) +
+                            " 次（累计 " + std::to_string(cNow) +
+                            " 次峰值触顶，系统混音可能过载会产生失真）");
                     lastClipped = cNow;
                 }
             }

@@ -3,6 +3,28 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.105] - 2026-12-07
+
+**中文**
+
+### 修复
+
+- 会话摘要里削波计数的单位写错：该计数器记的是触顶次数，不再写成「个样本」。
+
+### 修改
+
+- 丢帧与削波日志带上本轮增量，看日志时不必再做减法。
+
+**English**
+
+### Fixed
+
+- The clipping figure in the end-of-session summary used the wrong unit; the counter records peak-hit events, so it no longer reads "samples".
+
+### Changed
+
+- Drop and clipping log lines now include the delta for the latest window, so the log needs no mental subtraction.
+
 ## [1.5.104] - 2026-12-07
 
 **中文**
