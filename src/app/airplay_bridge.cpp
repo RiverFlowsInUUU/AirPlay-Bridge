@@ -33,6 +33,7 @@
 #include "loop_tick.h"
 #include "log_rotate.h"
 #include "log_stamp.h"
+#include "duration_text.h"
 #include "capture_watchdog.h"
 #include "wasapi_capture.h"
 #include "resampler.h"
@@ -3419,7 +3420,7 @@ struct Session {
                 (sessionLowFrames < 0)
                     ? std::string("-")
                     : (std::to_string(sessionLowFrames * 1000 / 44100) + " ms");
-            logLine("会话结束：时长 " + msToSecsText(ms) + " 秒" +
+            logLine("会话结束：时长 " + durationText(ms) +
                     "，丢帧 " + std::to_string(dropped) +
                     " 帧，削波 " + std::to_string(clipped) + " 个样本" +
                     "，最低水位 " + lowText);

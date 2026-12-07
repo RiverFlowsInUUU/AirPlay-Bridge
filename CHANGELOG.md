@@ -3,6 +3,20 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.103] - 2026-12-07
+
+**中文**
+
+### 修改
+
+- 会话结束摘要的时长改为可读格式（如「2 分 05 秒」「8 时 09 分」）。
+
+**English**
+
+### Changed
+
+- The duration in the end-of-session summary is now human readable (for example "2 分 05 秒" or "8 时 09 分").
+
 ## [1.5.102] - 2026-12-07
 
 **中文**

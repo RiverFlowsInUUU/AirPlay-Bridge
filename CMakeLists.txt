@@ -42,7 +42,7 @@ endif()
 # 2026-10-24：同一个 PROJECT_VERSION 现在还喂给 exe 的 VERSIONINFO 资源
 # （见 src/icons/bridge.rc），资源管理器「属性 → 详细信息」才不空白。
 # 仍是单一来源 —— 资源文件里不另存一份版本号。
-project(airplay_bridge VERSION 1.5.102 LANGUAGES CXX)
+project(airplay_bridge VERSION 1.5.103 LANGUAGES CXX)
 
 if(AIRPLAY_BRIDGE_ASAN)
     add_compile_options(/fsanitize=address /Zi)
@@ -238,6 +238,14 @@ if(MSVC)
     target_compile_options(log_stamp_test PRIVATE /W3 /utf-8)
 endif()
 add_test(NAME log_stamp COMMAND log_stamp_test)
+
+# 时长文本：秒/分/时三段切换与边界（会话摘要用）。
+add_executable(duration_text_test src/app/duration_text_test.cpp)
+target_include_directories(duration_text_test PRIVATE src/app)
+if(MSVC)
+    target_compile_options(duration_text_test PRIVATE /W3 /utf-8)
+endif()
+add_test(NAME duration_text COMMAND duration_text_test)
 
 # 一次性工具参数判定：纯函数，钉死「路径含 --fix-firewall 子串被误判」。
 add_executable(oneshot_args_test src/app/oneshot_args_test.cpp)

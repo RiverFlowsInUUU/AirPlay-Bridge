@@ -31,7 +31,8 @@ installer/   Inno Setup 脚本
 docs/        本套文档
 ```
 
-**主循环和托盘菜单回调都在 `src/app/airplay_bridge.cpp` 的 `main()` 里**（近 1500 行）。
+**主循环和托盘菜单回调都在 `src/app/airplay_bridge.cpp` 的 `main()` 里**（两千余行，
+逐版增长 —— 这里不写死行数，要看当前规模直接数文件）。
 它们深度依赖 main 的局部状态，抽出去会牵动一大片调用约定 ——
 这一点有专门的决策记录，见 [DECISIONS.md](DECISIONS.md) 和 [PITFALLS.md](PITFALLS.md)。
 
