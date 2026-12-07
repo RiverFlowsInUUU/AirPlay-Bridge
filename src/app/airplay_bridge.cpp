@@ -3143,12 +3143,12 @@ struct Session {
                 if (dec.failure == CaptureFailure::Runtime) {
                     logLine("采集设备在播放中失效（" +
                             std::to_string(capture->runtimeFailures()) +
-                            " 路设备），断开并等待重连");
+                            " 次失败），断开并等待重连");
                     if (onStatus) onStatus(i18n::tr("音频设备已失效"));
                 } else {
                     logLine("采集启动失败（" +
                             std::to_string(capture->startFailures()) +
-                            " 路设备），断开并等待重连");
+                            " 次失败），断开并等待重连");
                     if (onStatus) onStatus(i18n::tr("采集启动失败"));
                 }
                 running.store(false);
@@ -3191,7 +3191,7 @@ struct Session {
     bool consumeCleanup() {
         if (!cleanupState.consumeFull()) return false;
         lastFailureMs.store(steadyNowMs());
-        teardown();
+        teardown("掉线或连接失败");
         return true;
     }
 
@@ -3410,7 +3410,10 @@ struct Session {
         }
     }
 
-    void teardown() {
+    // why：这次会话为什么结束。写进摘要 —— 日志里只有「会话结束」而没有原因，
+    // 排查「怎么老是断」时无法区分是掉线、被踢、待机还是用户自己断开。
+    // 默认值覆盖「改了参数/换了设备要重连」这一类（调用点最多的那种）。
+    void teardown(const char* why = "重连（参数或设备变更）") {
         // 会话摘要先打 —— 它读的是本次会话的基线，reset 之后就没了。
         // 只在真的推过流（start() 成功过）时打，避免重连抖动时刷出一堆空会话。
         if (sessionActive) {
@@ -3427,7 +3430,8 @@ struct Session {
             logLine("会话结束：时长 " + durationText(ms) +
                     "，丢帧 " + std::to_string(dropped) +
                     " 帧，削波 " + std::to_string(clipped) + " 次" +
-                    "，最低水位 " + lowText);
+                    "，最低水位 " + lowText +
+                    "，原因 " + why);
         }
         cleanupState.reset();
         stop();
@@ -3476,7 +3480,7 @@ struct Session {
     void enterStandby() {
         if (standbyActive.load()) return;
         logLine("静音超时，进入待机（断开接收端，屏幕应熄灭）");
-        teardown();
+        teardown("待机");
         standbyActive.store(true);
         standbyWake.store(false);
         running.store(false);
@@ -5181,7 +5185,7 @@ int main(int argc, char** argv) {
                         if (sess.running.load()) {
                             // 用户主动断开：标记一下，别再自动连回来
                             userDisconnected = true;
-                            sess.teardown();
+                            sess.teardown("用户手动断开");
                             tray.setConnected(false);
                             tray.setTooltip(i18n::tr("AirPlay Bridge - 已断开（手动）"));
                             logLine("用户手动断开，暂停自动重连");
@@ -5782,7 +5786,7 @@ int main(int argc, char** argv) {
             }
             if (sess.running.load() && sess.wantReconnect.load()) {
                 sess.wantReconnect.store(false);
-                sess.teardown();
+                sess.teardown("被接收端断开");
                 // ★ 用户主动断开之后不该被任何路径连回来 —— 包括「被踢」这一支。
                 //
                 //   下面那支（掉线）一直带着 !userDisconnected，这一支原来没有。
@@ -5840,7 +5844,7 @@ int main(int argc, char** argv) {
     // 看门狗内部每 500ms 检查一次 g_stop，最坏等 500ms 就退出来。
     if (watchdog.joinable()) watchdog.join();
 
-    sess.teardown();
+    sess.teardown("退出程序");
     // 兜底：万一断开那条路没走到，退出前保证端点恢复原状，
     // 否则用户会以为电脑没声音了。
     // 退出前最后一次尝试；失败也没机会重试了，至少留一条日志。

@@ -3,6 +3,22 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.106] - 2026-12-07
+
+**中文**
+
+### 修改
+
+- 会话结束摘要补上结束原因（掉线 / 被接收端断开 / 待机 / 用户手动断开 / 退出 / 重连）。
+- 采集失败日志的计数改为「次失败」，与实际含义一致。
+
+**English**
+
+### Changed
+
+- The end-of-session summary now states why the session ended (dropped, kicked, standby, manual disconnect, exit, or reconnect).
+- Capture-failure log lines now say "failures" rather than implying a device count.
+
 ## [1.5.105] - 2026-12-07
 
 **中文**
