@@ -118,11 +118,15 @@ inline std::string audioDevName(IMMDevice* d) {
 }
 
 // captureId：当前生效的采集端点 id（UTF-8，空 = 跟随系统默认输出设备）。
+// virtualSink：是否检测到虚拟输出端点。-1 = 未检测，0 = 没有，1 = 有。
+//   有它才能判断「接管模式」（把系统声音切到虚拟声卡、本机不出声）能不能用；
+//   没有时程序是「监听复制」，电脑和音箱会同时出声 —— 这是最常见的一个疑问。
 //
 // 为什么要传进来：这份输出是「采不到声音」时的第一手材料，而它原来只列
 // 系统里有哪些端点 —— 用户指定过采集设备、或程序处在接管模式下采的和
 // 他以为的不是同一个时，列表里看不出**程序到底在采哪个**，只能靠猜。
-inline void printAudioDevices(const std::string& captureId = std::string()) {
+inline void printAudioDevices(const std::string& captureId = std::string(),
+                              int virtualSink = -1) {
     ComPtr<IMMDeviceEnumerator> en;
     if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
                                 IID_PPV_ARGS(&en)))) {
@@ -221,6 +225,17 @@ inline void printAudioDevices(const std::string& captureId = std::string()) {
     }
     // 指明去哪改：诊断输出只回答「现在是什么」，改要在菜单里做。
     audioOut("  （可在托盘菜单「设备 › 采集设备」里切换）\n");
+
+    // 接管模式是否可用 —— 「电脑和音箱同时出声」十有八九是因为缺这个。
+    audioOut("\n=== 虚拟声卡（接管模式） ===\n");
+    if (virtualSink < 0) {
+        audioOut("  （未检测）\n");
+    } else if (virtualSink == 1) {
+        audioOut("  已检测到虚拟输出端点：可以接管系统声音，本机不出声\n");
+    } else {
+        audioOut("  未检测到虚拟输出端点：系统声音会同时送往电脑输出"
+                 "（装 VB-Cable 后可接管）\n");
+    }
 
     // 输出位置的提示：从没有控制台的父进程（双击、计划任务）拉起时，
     // 终端里看不到这段，唯一能看的地方就是这个日志文件。

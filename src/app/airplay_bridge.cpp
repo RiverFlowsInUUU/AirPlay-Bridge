@@ -4133,7 +4133,24 @@ int main(int argc, char** argv) {
     if (wantAudioDevices || !setDefaultArg.empty()) {
         // 把当前采集端点一起传进去：诊断输出要能回答「程序在采哪个」，
         // 而不只是「系统里有哪些」。
-        printAudioDevices(getCaptureDeviceId());
+        // 顺便判一下有没有虚拟输出端点（接管模式的前提）——这里只按名字
+        // 匹配，不尝试切换（切换有副作用，诊断命令不能动用户的默认设备）。
+        int virtualSinkState = -1;
+        buildCaptureDeviceListIfNeeded();
+        if (!g_captureDevices.empty()) {
+            virtualSinkState = 0;
+            for (const auto& dev : g_captureDevices) {
+                bool hit = false;
+                for (const char* n : kVirtualSinks) {
+                    if (!dev.second.empty() && dev.second.find(n) != std::string::npos) {
+                        hit = true;
+                        break;
+                    }
+                }
+                if (hit) { virtualSinkState = 1; break; }
+            }
+        }
+        printAudioDevices(getCaptureDeviceId(), virtualSinkState);
         if (!setDefaultArg.empty()) {
             audioOut("\n");
             if (setDefaultRenderDevice(setDefaultArg)) {

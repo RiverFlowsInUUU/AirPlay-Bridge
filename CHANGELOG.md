@@ -3,6 +3,20 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.113] - 2026-12-07
+
+**中文**
+
+### 修改
+
+- `--audio-devices` 增加「虚拟声卡（接管模式）」一段：有没有虚拟输出端点、能否让电脑不出声。
+
+**English**
+
+### Changed
+
+- `--audio-devices` now reports whether a virtual output endpoint exists, which decides if the PC can stay silent while streaming.
+
 ## [1.5.112] - 2026-12-07
 
 **中文**

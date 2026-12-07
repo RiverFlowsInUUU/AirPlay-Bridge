@@ -1100,6 +1100,43 @@ if _menu_segments:
            "%d 段菜单名都能在源码里找到（%s）"
            % (len(_menu_segments), " / ".join(sorted(_menu_segments))))
 
+# ㉜ 安装器的 AppId 必须保持原值。
+#
+#   AppId 是「这是同一个程序」的唯一凭据：改了之后 Windows 会当成另一个程序，
+#   控制面板里出现两条安装项、旧的那条卸载不掉。而它在 .iss 里就是一串
+#   GUID，看起来像占位符，很容易被「顺手清理」。
+#   这里把它写成常量比对 —— 真要改，必须走一次显式修改（并接受后果）。
+_APPID_EXPECTED = "{{B58BEA24-B1E5-4799-91D3-5DF384F6A7C0}"
+_appid_m = re.search(r"(?m)^AppId=(.+?)\s*$", _iss)
+if _appid_m:
+    _appid_now = _appid_m.group(1).strip()
+    if _appid_now != _APPID_EXPECTED:
+        fail("安装器 AppId",
+             "现在是 %s，期望 %s —— 改了会让控制面板出现两条安装项"
+             % (_appid_now, _APPID_EXPECTED))
+    else:
+        ok("安装器 AppId", "与发布值一致（%s）" % _APPID_EXPECTED)
+else:
+    fail("安装器 AppId", ".iss 里找不到 AppId 行")
+
+# ㉝ CHANGELOG 的分组标题只能是约定的那几个。
+#
+#   发布说明按「新增 / 修改 / 修复」分组，英文侧对应 Added / Changed / Fixed。
+#   写成「变更」「优化」「其他」会让骨架检查失效、也让读者找不到落点。
+_GROUP_ALLOWED = {"新增", "修改", "修复", "Added", "Changed", "Fixed"}
+_first = re.search(r"(?m)^## \[", _chg)
+if _first:
+    _after = _chg[_first.start() + 3:]
+    _next = re.search(r"(?m)^## \[", _after)
+    _section = _after[:_next.start()] if _next else _after
+    _groups = re.findall(r"(?m)^###\s+(.+?)\s*$", _section)
+    _bad_groups = [g for g in _groups if g not in _GROUP_ALLOWED]
+    if _bad_groups:
+        for _g in _bad_groups:
+            fail("发布说明分组", "「%s」不在允许的分组里（新增/修改/修复/Added/Changed/Fixed）" % _g)
+    else:
+        ok("发布说明分组", "本次分组：%s" % (" / ".join(_groups) if _groups else "（无）"))
+
 # ---------------------------------------------------------------- 输出
 
 print("")
