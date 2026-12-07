@@ -3,6 +3,20 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.85] - 2026-12-07
+
+**中文**
+
+### 修改
+
+- 采集队列回收队首改为记录偏移，不再整段搬移缓冲；积压时每秒数十次的持锁 memmove 降为 O(1)。
+
+**English**
+
+### Changed
+
+- Capture-queue front recycling now advances an offset instead of shifting buffers, replacing dozens of locked memmoves per second under backlog with O(1) bookkeeping.
+
 ## [1.5.84] - 2026-12-07
 
 **中文**
