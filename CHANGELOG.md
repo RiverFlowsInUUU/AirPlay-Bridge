@@ -3,6 +3,20 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.122] - 2026-12-08
+
+**中文**
+
+### 修复
+
+- 配置损坏并从备份恢复时，日志与托盘提示会说明「设置可能退回上次保存的状态」（此前完全静默）。
+
+**English**
+
+### Fixed
+
+- When a damaged settings file is restored from backup, the log and a tray notice now explain that settings may have reverted to the last saved state.
+
 ## [1.5.121] - 2026-12-08
 
 **中文**

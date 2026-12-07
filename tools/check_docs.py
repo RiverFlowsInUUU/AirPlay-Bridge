@@ -1245,6 +1245,9 @@ _ADVISE_PERSISTENT = {
     "mute-nosignal",
     # 本次运行未装虚拟声卡，电脑与设备会同时出声 —— 装完要重启才重新判定
     "virtual-cable",
+    # 本次启动的配置来自备份恢复 —— 是「本次运行的既定事实」，
+    # 用户改任何设置都会重新保存、下次启动自然就没有这条了
+    "config-recovered",
 }
 _advise_stuck = sorted(_advise_set - _advise_clear - _ADVISE_PERSISTENT)
 if _advise_stuck:
@@ -1280,6 +1283,19 @@ if _missing_in_arch:
         fail("架构文档覆盖", "…另有 %d 个文件未收录" % (len(_missing_in_arch) - 10))
 else:
     ok("架构文档覆盖", "src/ 下全部源文件都在模块表里出现")
+
+# ㊹ 配置恢复的通知钩子必须在主程序里注册。
+#
+#   `config_store` 提供两个钩子（恢复成功 / 恢复写回失败），它们自己不写日志。
+#   主程序忘了注册的话，恢复会**完全静默** —— 用户的设置退回上一份，而他
+#   既看不到日志也看不到提示，只会觉得「程序把我的设置改了」。
+#   这里只需确认 airplay_bridge.cpp 里出现了注册调用。
+if "setConfigRecoveredHook(" not in _cpp:
+    fail("配置恢复通知", "airplay_bridge.cpp 没有注册 setConfigRecoveredHook —— 恢复会静默发生")
+elif "setConfigRecoverFailHook(" not in _cpp:
+    fail("配置恢复通知", "airplay_bridge.cpp 没有注册 setConfigRecoverFailHook")
+else:
+    ok("配置恢复通知", "成功与失败两个钩子都已在主程序注册")
 
 # ---------------------------------------------------------------- 输出
 

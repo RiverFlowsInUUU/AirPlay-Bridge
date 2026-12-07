@@ -130,6 +130,28 @@ netsh advfirewall firewall delete rule name="APB-BLOCK-TEST"
 日志里看两件事：**「主线程无响应」有没有「恢复」**（没有恢复 = 死锁），
 以及**重试间隔有没有逐次拉长**（恒定不变 = 退避被清零了）。
 
+## 配置文件
+
+主配置在 `%LOCALAPPDATA%\AirPlayBridge\bridge_config.json`。
+
+| 文件 | 作用 |
+|---|---|
+| `bridge_config.json` | 主配置 |
+| `bridge_config.json.bak` | 上一次成功保存的副本（`saveConfig` 时生成） |
+| `bridge_config.json.corrupt` | 主文件损坏时留下的原样副本（排查用，只保留一份） |
+| `bridge_config.json.tmp` | 原子写入的临时文件；正常情况下不会留下 |
+
+主文件损坏（例如断电时写了半份 JSON）后的行为，按顺序：
+
+1. 把原文件另存为 `.corrupt`；
+2. 若 `.bak` 是完整 JSON 且带非空 `deviceId`，用它顶上并**立即写回主文件**
+   （只改内存的话，下次启动还会读到坏文件）；
+3. 写回成功 → 日志写「已从备份恢复」，托盘 tooltip 也挂一条常驻提示；
+   写回失败 → 日志说明「下次启动可能再次损坏」，并清掉 `.tmp` 半成品；
+4. `.bak` **不会被坏内容覆盖** —— 否则恢复会在使用它的同一刻把自己消耗掉。
+
+首次运行会生成 `deviceId` 并写入主文件，之后一直复用：它是接收端区分设备的依据。
+
 ## 调试
 
 程序是 WIN32 子系统，没有控制台。`AttachConsole(ATTACH_PARENT_PROCESS)`

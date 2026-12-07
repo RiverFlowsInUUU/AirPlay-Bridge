@@ -202,6 +202,10 @@ std::mutex                 g_lastScanAllMutex;
 
 std::atomic<bool> g_mutedByUs{false};
 std::atomic<bool> g_wasMutedBefore{false};
+// 本次启动是否发生过「配置损坏 → 从备份恢复」。
+// 恢复发生在托盘创建之前（读配置时），那时还没有 tray 可以挂提示，
+// 所以先记下来，等图标建好再补给用户看。
+std::atomic<bool> g_configRecoveredOnLoad{false};
 
 constexpr int kHideDeviceMenuBase    = 1600;
 constexpr int kCaptureDeviceMenuBase = 1700;
@@ -3970,6 +3974,19 @@ int main(int argc, char** argv) {
                     "本次运行正常，下次启动可能再次损坏；"
                     "请检查配置目录是否可写（或磁盘是否已满）");
         });
+        // 恢复**成功**也要说一声：设置会退回「上一次成功保存」的状态。
+        // 不吭声的话，用户只会觉得「程序自己把我的设置改了」——
+        // 尤其当他刚改过一项、还没触发保存就碰到写坏的情况。
+        setConfigRecoveredHook([]() {
+            static bool logged = false;
+            if (logged) return;
+            logged = true;
+            logLine("配置文件损坏，已从备份恢复并写回（原文件保留为 "
+                    "bridge_config.json.corrupt）；"
+                    "设置可能退回到上一次成功保存的状态");
+            // 托盘还没建好，先记标志 —— 图标一起就把这条提示挂上去。
+            g_configRecoveredOnLoad.store(true);
+        });
     }
 
     // ★ 尽早把界面语言定下来。
@@ -4395,6 +4412,14 @@ int main(int argc, char** argv) {
         std::printf("托盘图标创建失败。\n");
         CoUninitialize();
         return 1;
+    }
+
+    // 配置刚从备份恢复过？补一条常驻提示。
+    // 恢复发生在读配置那一刻（图标还不存在），所以这里补挂；日志里那条
+    // 只有翻文件的人看得到，用户看的是托盘。
+    if (g_configRecoveredOnLoad.exchange(false)) {
+        tray.setAdvice("config-recovered", i18n::tr(
+            "配置文件曾损坏，已从备份恢复（设置可能退回上次保存的状态）"));
     }
 
     Session sess;

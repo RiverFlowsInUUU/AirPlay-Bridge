@@ -127,14 +127,17 @@ bool jsonGetBool(const std::string& json, const std::string& key, bool def) {
 namespace {
 ConfigSaveFailHook g_saveFailHook = nullptr;
 ConfigRecoverFailHook g_recoverFailHook = nullptr;
+ConfigRecoveredHook g_recoveredHook = nullptr;
 }  // namespace
 
 void setConfigSaveFailHook(ConfigSaveFailHook fn) { g_saveFailHook = fn; }
 void setConfigRecoverFailHook(ConfigRecoverFailHook fn) { g_recoverFailHook = fn; }
+void setConfigRecoveredHook(ConfigRecoveredHook fn) { g_recoveredHook = fn; }
 
 namespace {
 void notifySaveFail() { if (g_saveFailHook) g_saveFailHook(); }
 void notifyRecoverFail() { if (g_recoverFailHook) g_recoverFailHook(); }
+void notifyRecovered() { if (g_recoveredHook) g_recoveredHook(); }
 }  // namespace
 
 std::string appDataDir() {
@@ -371,6 +374,10 @@ bool loadConfig(const std::string& path, BridgeConfig& out) {
                     DeleteFileW(acpToWide(tmp).c_str());
                     // 通知主程序落一条日志：这次恢复只在本次启动有效
                     notifyRecoverFail();
+                } else {
+                    // 写回主文件成功：这次启动是好的，而且下次也不会再读到坏的。
+                    // 仍然要告诉用户一声 —— 他的设置退回了上一次成功保存的状态。
+                    notifyRecovered();
                 }
 
                 j.swap(bakText);     // 用备份当这次的内容，往下走正常解析

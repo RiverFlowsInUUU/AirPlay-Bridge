@@ -33,6 +33,8 @@ int g_fail = 0;
 int g_checks = 0;
 // 「恢复写回失败」钩子的调用次数（钩子是裸函数指针，不能捕获局部变量）
 int g_recoverFailCalls = 0;
+// 「恢复成功」钩子的调用次数（与上面成对）
+int g_recoveredCalls = 0;
 
 void check(bool condValue, const std::string& what) {
     ++g_checks;
@@ -247,8 +249,20 @@ int main() {
         writeRaw(kFile, "{\"lastDeviceId\": \"DEV-BBB\", \"volume\": 66");
 
         BridgeConfig out;
+        // 恢复发生时**必须**通知主程序（用户得知道设置退回了上一份）：
+        //   写回成功 → recovered 钩子
+        //   写回失败 → recoverFail 钩子
+        // 两个都计数、断言「至少一个被调用」，而不是死盯 recovered ——
+        // 测试环境的目录权限/占用会让写回结果不稳定，但「有没有通知」
+        // 是这条契约的核心，不该随环境抖动。
+        g_recoveredCalls = 0;
+        g_recoverFailCalls = 0;
+        setConfigRecoveredHook([]() { ++g_recoveredCalls; });
+        setConfigRecoverFailHook([]() { ++g_recoverFailCalls; });
         // ★ 关键断言：能加载，且拿到的是 .bak 里那台设备的身份
         check(loadConfig(kFile, out), "损坏时应从 .bak 恢复成功");
+        check(g_recoveredCalls == 1 && g_recoverFailCalls == 0,
+              "写回成功时只应触发 recovered 钩子");
         checkStr(out.lastDeviceId, "DEV-AAA", "恢复出的是 .bak 里的 deviceId");
         checkInt(out.volume, 33, "恢复出的是 .bak 里的 volume");
 

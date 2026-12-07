@@ -139,6 +139,15 @@ void setConfigSaveFailHook(ConfigSaveFailHook fn);
 using ConfigRecoverFailHook = void (*)();
 void setConfigRecoverFailHook(ConfigRecoverFailHook fn);
 
+// 恢复**成功**时的钩子：主文件坏了，但用 .bak 顶上并把主文件修好了。
+//
+// 和上面那个失败钩子成对。为什么成功也要通知：用户改过设置、某次写坏、
+// 启动后从备份恢复 —— 设置会退回到「上一次成功保存」的状态。如果界面和
+// 日志都不吭声，用户只会觉得「程序自己把我的设置改了」。
+// config_store 里同样没有 logLine，所以还是走钩子。
+using ConfigRecoveredHook = void (*)();
+void setConfigRecoveredHook(ConfigRecoveredHook fn);
+
 bool loadConfig(const std::string& path, BridgeConfig& out);
 bool saveConfig(const std::string& path, const BridgeConfig& cfg);
 
