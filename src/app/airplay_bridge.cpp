@@ -206,6 +206,8 @@ std::atomic<bool> g_wasMutedBefore{false};
 // 恢复发生在托盘创建之前（读配置时），那时还没有 tray 可以挂提示，
 // 所以先记下来，等图标建好再补给用户看。
 std::atomic<bool> g_configRecoveredOnLoad{false};
+// 启动时「电脑扬声器恢复静音失败」——托盘还没建好，先记标志再补提示。
+std::atomic<bool> g_muteRestoreFailedOnLoad{false};
 
 constexpr int kHideDeviceMenuBase    = 1600;
 constexpr int kCaptureDeviceMenuBase = 1700;
@@ -4194,6 +4196,8 @@ int main(int argc, char** argv) {
             saveConfig(cfgPath, cfg);
         } else {
             logLine("恢复电脑扬声器失败：保留标记，下次启动重试");
+            // 托盘还没建好，先记标志（见托盘创建后的补挂）。
+            g_muteRestoreFailedOnLoad.store(true);
         }
     }
     // 采集设备列表**不在启动时枚举**。
@@ -4472,6 +4476,10 @@ int main(int argc, char** argv) {
         tray.setAdvice("config-recovered", i18n::tr(
             "配置文件曾损坏，已从备份恢复（设置可能退回上次保存的状态）"));
     }
+    if (g_muteRestoreFailedOnLoad.exchange(false)) {
+        tray.setAdvice("mute-restore-failed", i18n::tr(
+            "电脑扬声器仍是静音（自动恢复失败）：请在系统里手动打开"));
+    }
 
     Session sess;
     sess.cfg = &cfg;
@@ -4627,10 +4635,20 @@ int main(int argc, char** argv) {
                     cfg.localMutedByUs = false;
                     saveConfig(cfgPath, cfg);
                 }
+                // ★ 这条必须在**成功分支里**。
+                //
+                //   原来它写在 if/else 之外 —— 恢复失败时日志会同时出现
+                //   「恢复失败：保留标记」和「已恢复电脑扬声器的声音」，
+                //   自相矛盾。排查「断开后电脑还是没声音」时，这两行会把人
+                //   引向完全相反的方向。（2026-12-08 复查发现）
+                logLine("已恢复电脑扬声器的声音");
+                tray.clearAdvice("mute-restore-failed");
             } else if (cfg.localMutedByUs) {
                 logLine("断开时恢复电脑扬声器失败：保留标记，下次启动重试");
+                // 用户视角：电脑突然没声音，而他不知道是程序干的。
+                tray.setAdvice("mute-restore-failed", i18n::tr(
+                    "电脑扬声器仍是静音（自动恢复失败）：请在系统里手动打开"));
             }
-            logLine("已恢复电脑扬声器的声音");
         }
     };
 
@@ -5482,6 +5500,8 @@ int main(int argc, char** argv) {
                                 logLine("已恢复电脑扬声器的声音（开关关闭）");
                             } else {
                                 logLine("开关关闭后恢复电脑扬声器失败，保留标记稍后重试");
+                                tray.setAdvice("mute-restore-failed", i18n::tr(
+                                    "电脑扬声器仍是静音（自动恢复失败）：请在系统里手动打开"));
                             }
                         }
                     // ★ 用户重新打开开关 = 明确的"我要这个功能"，清掉放弃标记。

@@ -3,6 +3,22 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.129] - 2026-12-08
+
+**中文**
+
+### 修复
+
+- 断开时恢复电脑扬声器失败的日志此前也写着「已恢复」，与失败行自相矛盾。
+- 自动恢复失败时，托盘提示会说明电脑扬声器仍是静音、需要手动打开。
+
+**English**
+
+### Fixed
+
+- The disconnect path logged "speakers restored" even when the restore failed, contradicting its own error line.
+- When automatic restore fails, a tray notice now says the PC speakers are still muted and must be unmuted manually.
+
 ## [1.5.128] - 2026-12-08
 
 **中文**

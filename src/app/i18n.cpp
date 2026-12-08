@@ -138,6 +138,8 @@ const Entry kEntries[] = {
     // ── 气泡：采集端点原本静音、程序自动解除 ──
     {"配置文件曾损坏，已从备份恢复（设置可能退回上次保存的状态）",
      "The settings file was damaged and has been restored from backup (some settings may have reverted)"},
+    {"电脑扬声器仍是静音（自动恢复失败）：请在系统里手动打开",
+     "PC speakers are still muted (auto-restore failed) - please unmute them in Windows"},
     {"电脑输出曾静音，已自动解除",
      "PC output was muted and has been unmuted"},
 
