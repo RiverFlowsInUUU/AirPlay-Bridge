@@ -1333,7 +1333,11 @@ int cleanStaleFirewallRules() {
 // 也不在这里直接修 —— 加规则要管理员权限，会弹 UAC，
 // 让用户在还没搞清楚状况的时候先吃一个 UAC 弹窗是不礼貌的。
 // 前置声明：两个提权入口定义在下面，而启动检查要用它们。
-bool elevateAndRunFixFirewall();
+// 提权跑一次 --fix-firewall 的结果。
+// 三态而不是 bool：菜单那边要区分「用户取消了 UAC」（什么都没发生）
+// 与「跑完了、规则真的加上了」（可以主动重连让它生效）。
+enum class FirewallFixOutcome { NotStarted, StartedFailed, StartedOk };
+FirewallFixOutcome elevateAndRunFixFirewall();
 bool elevateAndRunCleanFirewallRules();
 bool setAutoStart(bool enable);   // 前置声明：卸载清理要用
 
@@ -1863,7 +1867,7 @@ int runCleanFirewallRules() {
 // 加防火墙规则必须管理员，这个弹窗省不掉。
 // 返回值只表示「有没有把提权请求递出去」，不代表规则加成功了
 // （结果由那一份自己弹的 MessageBox 告知用户）。
-bool elevateAndRunFixFirewall() {
+FirewallFixOutcome elevateAndRunFixFirewall() {
     const char QC = '"';
     std::string params = "--fix-firewall";
 
@@ -1892,7 +1896,7 @@ bool elevateAndRunFixFirewall() {
             logLine("已取消防火墙修复（UAC 弹窗被拒绝）");
         else
             logLine("拉起防火墙修复失败（错误码 " + std::to_string(err) + "）");
-        return false;
+        return FirewallFixOutcome::NotStarted;
     }
 
     // 等那一份跑完再回收句柄。**不能 WaitForSingleObject INFINITE**：
@@ -1900,19 +1904,25 @@ bool elevateAndRunFixFirewall() {
     // 也不能一次等满 20 秒 —— 这里在主线程上，会把消息循环整段停掉，
     // 串流中音频断供（见 waitProcessPumping 的说明）。
     if (sei.hProcess) {
+        bool ok = false;
         if (waitProcessPumping(sei.hProcess, 20000)) {
             DWORD code = 1;
-            if (GetExitCodeProcess(sei.hProcess, &code) && code == 0)
+            if (GetExitCodeProcess(sei.hProcess, &code) && code == 0) {
                 logLine("防火墙入站规则已就绪，等待下一轮重连生效");
-            else
+                ok = true;
+            } else {
                 logLine("防火墙修复进程返回失败（退出码 " +
                         std::to_string(static_cast<unsigned long>(code)) + "）");
+            }
         } else {
+            // 还没结束（多半是 UAC 弹窗或结果提示框在等用户）：
+            // 结果不确定，不当作成功 —— 调用方不会主动重连。
             logLine("防火墙修复进程仍在运行（等待 UAC / 提示框），不再等待");
         }
         CloseHandle(sei.hProcess);
+        return ok ? FirewallFixOutcome::StartedOk : FirewallFixOutcome::StartedFailed;
     }
-    return true;
+    return FirewallFixOutcome::NotStarted;
 }
 
 // 提权拉起自己跑 --clean-firewall-rules（清理陈旧规则）。
@@ -5653,7 +5663,23 @@ int main(int argc, char** argv) {
                             break;
                         }
                         logLine("用户点击「连接诊断」，请求提权添加防火墙入站规则");
-                        elevateAndRunFixFirewall();
+                        {
+                        const FirewallFixOutcome ow = elevateAndRunFixFirewall();
+                        if (ow == FirewallFixOutcome::NotStarted) {
+                            // UAC 被拒绝或进程拉不起来：规则一个字都没改。
+                            // 原来这里什么都不说 —— 用户点了菜单、又点了「否」，
+                            // 界面上毫无反应，分不清是取消了还是没生效。
+                            tray.notify(kAppDisplayName, i18n::tr(
+                                "连接诊断已取消：防火墙规则未改动"));
+                        } else if (ow == FirewallFixOutcome::StartedOk && sess.running.load()) {
+                            // 规则刚加上，但已建立的会话不会自己重连 ——
+                            // runFixFirewall 的提示写着「程序正在重连」，
+                            // 不主动连一次就是文案骗人。
+                            logLine("放行规则已更新，主动重连一次使其生效");
+                            sess.teardown("连接诊断后重连");
+                            tryConnect();
+                        }
+                        }
                         break;
                     case MENU_AUTOSTART:
                         setAutoStart(!isAutoStartEnabled());

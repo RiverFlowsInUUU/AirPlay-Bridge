@@ -3,6 +3,22 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.130] - 2026-12-08
+
+**中文**
+
+### 修复
+
+- 「连接诊断」在管理员授权被拒绝时会明确提示规则未改动（此前界面毫无反应）。
+- 诊断成功且当前已连接时主动重连一次，让新规则立即生效，与提示里的「正在重连」一致。
+
+**English**
+
+### Fixed
+
+- "Connection check" now says the rule was left unchanged when the admin prompt is declined; previously nothing happened on screen.
+- After a successful check while connected, the app reconnects once so the new rule takes effect, matching the "reconnecting" message.
+
 ## [1.5.129] - 2026-12-08
 
 **中文**

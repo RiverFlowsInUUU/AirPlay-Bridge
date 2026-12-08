@@ -164,6 +164,7 @@ const Entry kEntries[] = {
 
     // ── 连接诊断 ──
     {"已修复，程序正在重连。", "Fixed. Reconnecting..."},
+    {"连接诊断已取消：防火墙规则未改动", "Connection check cancelled - the firewall rule was not changed"},
     {"若仍连不上，请断开后重新连接一次（或重启程序）。",
      "If it still won't connect, disconnect and connect again (or restart)."},
     {"请确认在弹出的用户账户控制窗口中选择了「是」。",
