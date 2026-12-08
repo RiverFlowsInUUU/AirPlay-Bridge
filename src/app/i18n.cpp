@@ -39,6 +39,8 @@ const Entry kEntries[] = {
     {"已连接", "Connected"},
     {"未连接", "Not connected"},
     {"尚未扫描到设备", "No devices found yet"},
+    {"列表可能已过期，点「重新扫描」刷新",
+     "This list may be stale - use \"Scan again\" to refresh"},
     {"重新扫描", "Scan again"},
 
     // ── 重新扫描结果为空时的说明（菜单里直接显示）──

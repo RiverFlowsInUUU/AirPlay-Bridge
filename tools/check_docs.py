@@ -1327,6 +1327,32 @@ if _dlg_forbidden:
 else:
     ok("滑块不与网络直连", "对话框只负责取值，网络命令由调用方在「应用」后发一次")
 
+# ㊼ 菜单「列表可能已过期」的阈值必须大于缓存有效期。
+#
+#   两个常量管的是不同的事：kDeviceCacheMaxAgeMs（30 秒）决定「重连时要不要
+#   重新扫描」；kDeviceMenuStaleMs 决定「菜单里要不要提示列表可能陈旧」。
+#   如果后者反而更小，菜单几乎每次打开都在喊过期 —— 提醒退化成噪音。
+_cache_age = re.search(r"kDeviceCacheMaxAgeMs\s*=\s*([0-9*\s]+);", _bridge)
+_menu_age = re.search(r"kDeviceMenuStaleMs\s*=\s*([0-9*\s]+);", _bridge)
+def _eval_ms(expr):
+    try:
+        return eval(expr.replace(" ", ""), {"__builtins__": {}}, {})
+    except Exception:
+        return None
+
+
+if _cache_age and _menu_age:
+    _a, _b = _eval_ms(_cache_age.group(1)), _eval_ms(_menu_age.group(1))
+    if _a is None or _b is None:
+        fail("设备列表提示阈值", "两个常量解析失败（kDeviceCacheMaxAgeMs / kDeviceMenuStaleMs）")
+    elif _b <= _a:
+        fail("设备列表提示阈值",
+             "菜单提示阈值(%s) 不大于缓存有效期(%s) —— 提示会变成噪音" % (_b, _a))
+    else:
+        ok("设备列表提示阈值", "菜单提示 %s ms > 缓存有效期 %s ms" % (_b, _a))
+else:
+    fail("设备列表提示阈值", "源码里找不到 kDeviceCacheMaxAgeMs / kDeviceMenuStaleMs")
+
 # ---------------------------------------------------------------- 输出
 
 print("")

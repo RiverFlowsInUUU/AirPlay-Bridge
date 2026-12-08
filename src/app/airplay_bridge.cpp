@@ -3641,6 +3641,10 @@ struct Session {
 // 每次重连都重扫一遍，托盘就僵 2.5 秒，正是"连接过程中菜单卡死"的来源。
 // 局域网的设备列表不会几秒钟就变，30 秒内直接复用完全够用。
 constexpr long long kDeviceCacheMaxAgeMs = 30000;
+// 菜单里「设备列表可能过期」的提示阈值。比缓存有效期长得多：
+// 30 秒只是「重连时要不要重新扫描」的判据，而菜单显示的是用户看到的信息，
+// 只有明显陈旧（几分钟级）才值得打扰他。
+constexpr long long kDeviceMenuStaleMs = 5 * 60 * 1000;
 
 // 扫描 + 选中一个设备（托盘模式：自动选 HomePod；多个则用弹出菜单）
 //
@@ -4387,6 +4391,10 @@ int main(int argc, char** argv) {
         if (!g_deviceId.empty()) {
             std::printf("本机标识: %s\n", g_deviceId.substr(0, 8).c_str());
         }
+        // 配置是从备份恢复来的？命令行没有托盘提示，直接打一行。
+        if (g_configRecoveredOnLoad.load()) {
+            std::printf(">> 配置文件曾损坏，已从备份恢复（设置可能退回上次保存的状态）\n");
+        }
         std::printf(">> 串流中，Ctrl+C 停止\n");
         std::fflush(stdout);        // ★ 掉线就退出，不能干挂着。
         //
@@ -4895,6 +4903,14 @@ int main(int argc, char** argv) {
             // 不再套一层「选择设备」：在叫「设备」的组里点「选择设备」是重复的，
             // 而且换设备要多展开一层。
             {
+                // 列表来自缓存（扫描只在连接路径上发生）。明显陈旧时先说一句，
+                // 否则「音箱换了 IP / 改了名」之后菜单还显示旧信息，用户会以为
+                // 扫描没生效 —— 而刷新入口就在下面两行。
+                const long long age = (lastScanMs > 0) ? (steadyNowMs() - lastScanMs) : -1;
+                if (age > kDeviceMenuStaleMs) {
+                    devGroup.children.push_back(
+                        {i18n::tr("列表可能已过期，点「重新扫描」刷新"), 0, false, false, false});
+                }
                 if (discovered.empty()) {
                     // 缓存是空的（还没扫过，或者上次啥也没找到）
                     devGroup.children.push_back({i18n::tr("尚未扫描到设备"), 0, false, false, false});

@@ -3,6 +3,22 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.125] - 2026-12-08
+
+**中文**
+
+### 修改
+
+- 「设备」菜单在列表明显陈旧时提示可点「重新扫描」刷新。
+- 命令行模式下，配置文件从备份恢复也会在终端提示。
+
+**English**
+
+### Changed
+
+- The devices menu notes when its list is likely stale and points at "Scan again".
+- In console mode, a settings restore from backup is reported in the terminal too.
+
 ## [1.5.124] - 2026-12-08
 
 **中文**
