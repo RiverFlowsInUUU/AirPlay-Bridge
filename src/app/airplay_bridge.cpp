@@ -3956,7 +3956,13 @@ int main(int argc, char** argv) {
             static bool logged = false;
             if (logged) return;
             logged = true;
-            logLine("配置保存失败：设置改动不会保留（后续同样失败不再重复记录）");
+            // 把「存在哪」写出来：用户要自己去查权限/磁盘时，路径是第一手信息。
+            // 还要点明后果 —— 存不住的**不只是**音量这类偏好，
+            // 还包括接管恢复标记（preCaptureDevice），那条丢了会让默认设备
+            // 停在虚拟声卡上（下次启动也没法自愈）。
+            logLine("配置保存失败：本次改动不会保留，包括默认设备接管恢复标记 —— "
+                    "请确认该目录可写、磁盘未满：" +
+                    appDataDir() + "（后续同样失败不再重复记录）");
         });
 
         // 配置文件损坏 → 从 .bak 恢复成功，但写回主文件失败。
@@ -4041,6 +4047,12 @@ int main(int argc, char** argv) {
 
     // 运行时数据在 %LOCALAPPDATA%/AirPlayBridge/
     std::string cfgPath = defaultConfigPath();
+    // 上次异常退出可能留下半成品 .tmp（写到这里就被杀了）。
+    // 现在清掉：本进程还没开始写，删不到"正在写的"那份。
+    // 删得掉 = 确实有残留 → 记一条，说明上次不是正常退出。
+    if (DeleteFileW(acpToWide(cfgPath + ".tmp").c_str())) {
+        logLine("清理了上次退出时残留的配置半成品（bridge_config.json.tmp）");
+    }
     BridgeConfig cfg;
     loadConfig(cfgPath, cfg);
     tAfterConfig = GetTickCount64();
@@ -4164,6 +4176,7 @@ int main(int argc, char** argv) {
     g_captureDevicesLoaded.store(false);
 
     // 把加载到的设置写进日志 —— 用户能确认"上次调的值记住了"。
+    logLine("配置目录: " + appDataDir());
     logLine("已加载设置: 音量 " + std::to_string(cfg.volume) + "%，延迟 " +
             std::to_string(cfg.latencyMs) + " ms" +
             "，音质 " + qualityLevelName(cfg.qualityLevel) +

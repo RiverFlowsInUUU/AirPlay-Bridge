@@ -3,6 +3,22 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.123] - 2026-12-08
+
+**中文**
+
+### 修改
+
+- 启动时清理上次异常退出残留的配置半成品，并在日志里说明。
+- 配置保存失败的日志写明所在目录与后果；启动日志也显示配置目录。
+
+**English**
+
+### Changed
+
+- Leftover half-written settings from an abnormal exit are cleaned up at startup and noted in the log.
+- A failed save now names the folder and its consequences, and the startup log shows the settings folder.
+
 ## [1.5.122] - 2026-12-08
 
 **中文**

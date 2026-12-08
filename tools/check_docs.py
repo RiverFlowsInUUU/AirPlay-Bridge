@@ -1297,6 +1297,21 @@ elif "setConfigRecoverFailHook(" not in _cpp:
 else:
     ok("配置恢复通知", "成功与失败两个钩子都已在主程序注册")
 
+# ㊺ 「配置文件」章节必须同时说明 .bak 与 .corrupt。
+#
+#   这两个文件是数据安全的关键：`.bak` 是恢复源，`.corrupt` 是现场留证。
+#   文档只写「配置存在 bridge_config.json」的话，用户看到目录里多出两个
+#   陌生文件会以为中了毒；而维护者也可能不知道恢复依赖 .bak。
+_dev = read("docs/DEVELOPMENT.md") or ""
+if "## 配置文件" in _dev:
+    _missing_terms = [t for t in (".bak", ".corrupt") if t not in _dev]
+    if _missing_terms:
+        fail("配置文档完整", "「配置文件」章节里没提到 %s" % " / ".join(_missing_terms))
+    else:
+        ok("配置文档完整", ".bak 与 .corrupt 都有说明")
+else:
+    fail("配置文档完整", "DEVELOPMENT.md 里找不到「## 配置文件」章节")
+
 # ---------------------------------------------------------------- 输出
 
 print("")
