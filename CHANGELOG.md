@@ -3,6 +3,28 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.132] - 2026-12-08
+
+**中文**
+
+### 修复
+
+- 「检查更新」失败时会说明原因：断网/被拦截、GitHub 限流，或接口返回异常，不再只有一句「请稍后重试」。
+- 开机自启写入失败（注册表不可写）时会有提示，不再表现为「点了没反应」。
+- 配置保存失败（磁盘满、目录不可写）时，托盘提示会提醒本次改动重启后会丢失；保存恢复后提示自动撤销。
+- 更新提示里点「是」但浏览器拉不起来时，会弹出可手动访问的下载地址。
+- 打开数据目录失败时会写日志，便于排查。
+
+**English**
+
+### Fixed
+
+- A failed update check now states the cause: no network/blocked request, GitHub rate limiting, or an unreadable response - instead of a bare "try again later".
+- If writing the auto-start entry fails (registry not writable), the app now says so instead of appearing to do nothing.
+- When settings cannot be saved (disk full, folder not writable), a tray notice warns that the changes will be lost after a restart; it clears itself once saving works again.
+- If the browser cannot be opened from the update prompt, the download address is shown so it can be opened manually.
+- Failures when opening the data folder are now written to the log.
+
 ## [1.5.131] - 2026-12-08
 
 **中文**

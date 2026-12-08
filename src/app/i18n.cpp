@@ -192,8 +192,21 @@ const Entry kEntries[] = {
     // 否则英文界面会在这里掉回中文（漏译 9 条里就有它）。
     {"发现新版本 ", "New version available "},
     {"（当前 v", " (current v"},
-    {"检查更新失败，请稍后重试。",
-     "Update check failed. Please try again later."},
+    {"检查更新失败：", "Update check failed: "},
+    {"网络不可达或请求被拦截。请检查网络或代理后重试。",
+     "the network is unreachable or the request was blocked. Check your network or proxy and try again."},
+    {"GitHub 接口暂时限流。请稍后重试，或直接打开发布页。",
+     "GitHub is rate-limiting requests. Try again later, or open the releases page directly."},
+    {"GitHub 接口返回的内容无法解析。请稍后重试。",
+     "GitHub returned a response that could not be parsed. Try again later."},
+    {"GitHub 接口返回 HTTP ", "GitHub returned HTTP "},
+    {"。请稍后重试。", ". Try again later."},
+    {"无法修改开机自启：注册表不允许写入，请检查系统策略",
+     "Could not change auto-start: the registry is not writable. Check your system policy."},
+    {"设置无法保存：本次改动重启后会丢失（请检查磁盘空间与目录权限）",
+     "Settings could not be saved and will be lost after a restart (check free disk space and folder permissions)"},
+    {"无法自动打开浏览器，请手动访问：",
+     "Could not open the browser automatically. Please open this address manually:"},
 
     // ── 气泡提示（带数值的拆成前后缀两条）──
     {"已连接: ", "Connected: "},

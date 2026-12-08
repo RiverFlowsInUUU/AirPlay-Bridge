@@ -124,6 +124,13 @@ std::string defaultConfigPath();
 using ConfigSaveFailHook = void (*)();
 void setConfigSaveFailHook(ConfigSaveFailHook fn);
 
+// saveConfig 成功时的通知钩子。
+//
+// 失败提示必须能撤回：磁盘满 → 用户清出空间 → 保存恢复；没有这条的话，
+// 托盘上「设置无法保存」会一直挂到进程退出，与事实相反。
+using ConfigSaveOkHook = void (*)();
+void setConfigSaveOkHook(ConfigSaveOkHook fn);
+
 // 「从 .bak 恢复成功、但写回主文件失败」时的通知钩子。
 //
 // 为什么要单独一个而不是复用上面那个：

@@ -214,6 +214,10 @@ std::atomic<bool> g_muteRestoreFailedOnLoad{false};
 // 失败可能发生在启动恢复（托盘还没建好）或运行中的回滚，所以统一用一个
 // 标志：置位 = 有角色还没恢复；回滚成功时清零。主循环据此挂/撤常驻提示。
 std::atomic<bool> g_takeoverRestoreFailed{false};
+// 配置保存失败（磁盘满 / 目录不可写）。
+// saveConfig 的调用点全都忽略返回值，所以只能靠钩子：失败置位、成功清零，
+// 主循环据此挂/撤常驻提示。
+std::atomic<bool> g_configSaveFailed{false};
 
 constexpr int kHideDeviceMenuBase    = 1600;
 constexpr int kCaptureDeviceMenuBase = 1700;
@@ -326,6 +330,9 @@ struct UpdateResult {
     std::string url;
     // 失败或回退的原因（写日志用）。空 = 没有额外说明。
     std::string why;
+    // API 的 HTTP 状态码：0 = 根本没拿到响应（断网/被拦截）。
+    // 弹窗用它区分「你的网」和「GitHub 限流」—— 只说「失败了」等于没说。
+    unsigned long httpStatus = 0;
 };
 struct UpdateChannel {
     std::mutex       mutex;
@@ -397,7 +404,8 @@ std::string fetchLatestTagViaRedirect() {
 // why 非空时带回失败或回退的原因（供调用方写日志 —— 本函数在 logLine
 // 定义之前，不能自己打日志）。
 bool fetchLatestRelease(std::string& tag, std::string& url,
-                        std::string* why = nullptr) {
+                        std::string* why = nullptr,
+                        unsigned long* httpStatus = nullptr) {
     HINTERNET hS = WinHttpOpen(L"AirPlayBridge/" L"" APP_VERSION,
                                WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                                WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
@@ -451,6 +459,7 @@ bool fetchLatestRelease(std::string& tag, std::string& url,
         WinHttpCloseHandle(hC);
     }
     WinHttpCloseHandle(hS);
+    if (httpStatus) *httpStatus = apiStatus;
     if (ok) {
         tag = jsonField(body, "tag_name");
         url = jsonField(body, "html_url");
@@ -4012,6 +4021,7 @@ int main(int argc, char** argv) {
         // 只报第一条：之后每次改设置都会再失败，刷屏没有意义。
         // 注意不写完整路径（隐私：日志可能被贴进 issue）。
         setConfigSaveFailHook([]() {
+            g_configSaveFailed.store(true);
             static bool logged = false;
             if (logged) return;
             logged = true;
@@ -4023,6 +4033,9 @@ int main(int argc, char** argv) {
                     "请确认该目录可写、磁盘未满：" +
                     appDataDir() + "（后续同样失败不再重复记录）");
         });
+        // 成功一次就把提示撤掉：磁盘满之后清出空间，保存会自己恢复，
+        // 提示必须跟着事实走，不能挂到进程结束。
+        setConfigSaveOkHook([]() { g_configSaveFailed.store(false); });
 
         // 配置文件损坏 → 从 .bak 恢复成功，但写回主文件失败。
         //
@@ -4906,6 +4919,8 @@ int main(int argc, char** argv) {
     bool takeoverRestoreAdviceShown = false;
     // 接管因 COM/配置失败没做成的提示当前是否挂着（只主线程读写）。
     bool takeoverComAdviceShown = false;
+    // 配置保存失败的提示当前是否挂着（只主线程读写）。
+    bool configSaveAdviceShown = false;
     // 后台扫描（避免阻塞托盘消息循环）
 
     while (!g_stop.load()) {
@@ -4945,6 +4960,18 @@ int main(int argc, char** argv) {
                     "无法隔离系统声音（音频设备信息读取失败）：电脑与设备会同时出声，可稍后重连或重启程序再试"));
             } else {
                 tray.clearAdvice("takeover-failed");
+            }
+        }
+
+        // 配置存不住：改了的设置重启后会丢，接管恢复标记也一起丢。
+        // 成功保存一次就撤（由 saveConfig 的成功钩子清零）。
+        if (g_configSaveFailed.load() != configSaveAdviceShown) {
+            configSaveAdviceShown = g_configSaveFailed.load();
+            if (configSaveAdviceShown) {
+                tray.setAdvice("config-save-failed", i18n::tr(
+                    "设置无法保存：本次改动重启后会丢失（请检查磁盘空间与目录权限）"));
+            } else {
+                tray.clearAdvice("config-save-failed");
             }
         }
 
@@ -5746,15 +5773,31 @@ int main(int argc, char** argv) {
                         }
                         }
                         break;
-                    case MENU_AUTOSTART:
-                        setAutoStart(!isAutoStartEnabled());
+                    case MENU_AUTOSTART: {
+                        // 写注册表可能失败（策略限制、权限、注册表损坏）。
+                        // 原来完全不看返回值：菜单勾选状态下次打开没变，用户
+                        // 只会以为「点了没用」，也不知道为什么。
+                        const bool want = !isAutoStartEnabled();
+                        if (setAutoStart(want)) {
+                            logLine(want ? "开机自启已开启" : "开机自启已关闭");
+                        } else {
+                            logLine("开机自启设置失败（注册表 Run 项不可写）");
+                            tray.notify(kAppDisplayName, i18n::tr(
+                                "无法修改开机自启：注册表不允许写入，请检查系统策略"));
+                        }
                         break;
+                    }
                     case MENU_OPEN_LOG:
                         // 用资源管理器打开数据目录。
                         // 出错时用户要去看日志，那个路径带空格又是隐藏的，
                         // 手打太痛苦 —— 给个入口。
-                        ShellExecuteA(nullptr, "open", appDataDir().c_str(),
-                                      nullptr, nullptr, SW_SHOWNORMAL);
+                        // 失败要留痕：ShellExecute 返回值 <= 32 即出错，
+                        // 否则用户点了没反应、日志里也没有任何记录。
+                        if (reinterpret_cast<INT_PTR>(ShellExecuteA(
+                                nullptr, "open", appDataDir().c_str(),
+                                nullptr, nullptr, SW_SHOWNORMAL)) <= 32) {
+                            logLine("打开数据目录失败：ShellExecute 出错");
+                        }
                         break;
                     case MENU_ABOUT: {
                         // 「关于」：**立刻弹窗，不等网络** —— 点下去就有反应。
@@ -5819,12 +5862,14 @@ int main(int argc, char** argv) {
                         // 它可能还在跑。共享状态活到线程结束，避免访问已析构的全局量。
                         std::thread([channel]() {
                             std::string tag, url, why;
-                            const bool ok = fetchLatestRelease(tag, url, &why);
+                            unsigned long httpStatus = 0;
+                            const bool ok = fetchLatestRelease(tag, url, &why, &httpStatus);
                             UpdateResult r;
                             r.state = ok ? (isNewerVersion(tag, kAppVersion)
                                             ? UpdateState::HasNew : UpdateState::UpToDate)
                                          : UpdateState::Failed;
                             r.tag = tag; r.url = url; r.why = std::move(why);
+                            r.httpStatus = httpStatus;
                             {
                                 std::lock_guard<std::mutex> lk(channel->mutex);
                                 channel->result = std::move(r);
@@ -5864,7 +5909,20 @@ int main(int argc, char** argv) {
             std::wstring tip;
             const std::wstring cur(kAppVersion, kAppVersion + std::strlen(kAppVersion));
             if (r.state == UpdateState::Failed) {
-                tip += i18n::trw("检查更新失败，请稍后重试。");
+                // 「失败」必须能回答用户的下一个问题：是我的网，还是它限流？
+                // 原来只有一句「请稍后重试」，用户只能反复点。
+                tip += i18n::trw("检查更新失败：");
+                if (r.httpStatus == 0) {
+                    tip += i18n::trw("网络不可达或请求被拦截。请检查网络或代理后重试。");
+                } else if (r.httpStatus == 403 || r.httpStatus == 429) {
+                    tip += i18n::trw("GitHub 接口暂时限流。请稍后重试，或直接打开发布页。");
+                } else if (r.httpStatus == 200) {
+                    tip += i18n::trw("GitHub 接口返回的内容无法解析。请稍后重试。");
+                } else {
+                    tip += i18n::trw("GitHub 接口返回 HTTP ");
+                    tip += std::to_wstring(r.httpStatus);
+                    tip += i18n::trw("。请稍后重试。");
+                }
             } else if (r.state == UpdateState::UpToDate) {
                 // 已是最新：**什么都不弹** ——
                 // 用户点「关于」只是想看版本，没更新就不该多一个窗打扰。
@@ -5886,9 +5944,18 @@ int main(int argc, char** argv) {
                     //   只放行 https://github.com/ 开头的地址（纵深防御）。
                     if (r.url.rfind("https://github.com/", 0) != 0) {
                         logLine("更新检查: 返回的链接不是 github.com，已忽略");
-                    } else
-                    ShellExecuteA(nullptr, "open", r.url.c_str(),
-                                  nullptr, nullptr, SW_SHOWNORMAL);
+                    } else if (reinterpret_cast<INT_PTR>(ShellExecuteA(
+                                   nullptr, "open", r.url.c_str(),
+                                   nullptr, nullptr, SW_SHOWNORMAL)) <= 32) {
+                        // 拉不起浏览器时不能什么都不发生：用户刚点了「是」，
+                        // 界面毫无反应只会让他再点一次。把地址直接给他。
+                        logLine("打开下载页失败：ShellExecute 出错");
+                        std::wstring msg = i18n::trw("无法自动打开浏览器，请手动访问：");
+                        msg += kNLw;
+                        msg += std::wstring(r.url.begin(), r.url.end());
+                        promptUser(msg.c_str(), kAppDisplayNameW,
+                                   MB_OK | MB_ICONINFORMATION);
+                    }
                 }
                 tip.clear();
             }

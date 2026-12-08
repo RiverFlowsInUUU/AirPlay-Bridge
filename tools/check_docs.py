@@ -1297,6 +1297,15 @@ elif "setConfigRecoverFailHook(" not in _cpp:
 else:
     ok("配置恢复通知", "成功与失败两个钩子都已在主程序注册")
 
+# ㊹b 保存失败的提示必须能撤回：注册了失败钩子就要注册成功钩子。
+#
+#   只挂不撤的提示会永远留在 tooltip 上（磁盘满之后清出空间、保存恢复，
+#   提示却还挂着，与事实相反）。生命周期成对是硬要求。
+if "setConfigSaveFailHook(" in _cpp and "setConfigSaveOkHook(" not in _cpp:
+    fail("配置保存提示", "注册了 setConfigSaveFailHook 却没有 setConfigSaveOkHook —— 提示无法撤回")
+else:
+    ok("配置保存提示", "保存失败与成功的钩子成对注册")
+
 # ㊺ 「配置文件」章节必须同时说明 .bak 与 .corrupt。
 #
 #   这两个文件是数据安全的关键：`.bak` 是恢复源，`.corrupt` 是现场留证。

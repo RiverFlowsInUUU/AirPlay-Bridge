@@ -126,16 +126,19 @@ bool jsonGetBool(const std::string& json, const std::string& key, bool def) {
 // 这样 exe 是真正零外挂的：放哪儿都能跑，不在自己旁边堆文件。
 namespace {
 ConfigSaveFailHook g_saveFailHook = nullptr;
+ConfigSaveOkHook g_saveOkHook = nullptr;
 ConfigRecoverFailHook g_recoverFailHook = nullptr;
 ConfigRecoveredHook g_recoveredHook = nullptr;
 }  // namespace
 
 void setConfigSaveFailHook(ConfigSaveFailHook fn) { g_saveFailHook = fn; }
+void setConfigSaveOkHook(ConfigSaveOkHook fn) { g_saveOkHook = fn; }
 void setConfigRecoverFailHook(ConfigRecoverFailHook fn) { g_recoverFailHook = fn; }
 void setConfigRecoveredHook(ConfigRecoveredHook fn) { g_recoveredHook = fn; }
 
 namespace {
 void notifySaveFail() { if (g_saveFailHook) g_saveFailHook(); }
+void notifySaveOk() { if (g_saveOkHook) g_saveOkHook(); }
 void notifyRecoverFail() { if (g_recoverFailHook) g_recoverFailHook(); }
 void notifyRecovered() { if (g_recoveredHook) g_recoveredHook(); }
 }  // namespace
@@ -605,6 +608,7 @@ if (!MoveFileExW(acpToWide(tmpPath).c_str(), acpToWide(path).c_str(),
     notifySaveFail();
     return false;
 }
+notifySaveOk();
 return true;
 }
 
