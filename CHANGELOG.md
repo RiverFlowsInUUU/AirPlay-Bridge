@@ -3,6 +3,20 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.128] - 2026-12-08
+
+**中文**
+
+### 修改
+
+- 托盘提示、菜单状态行与命令行提示都显示运行模式（接管 / 监听复制），「电脑会不会同时出声」一眼可见。
+
+**English**
+
+### Changed
+
+- The tray tooltip, menu status line and console output now show the current mode (takeover or mirroring), making it obvious whether the PC also plays.
+
 ## [1.5.127] - 2026-12-08
 
 **中文**

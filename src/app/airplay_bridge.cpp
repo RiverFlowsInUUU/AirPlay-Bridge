@@ -2954,7 +2954,11 @@ struct Session {
                 onStatus(std::string(i18n::tr("连接失败（")) + e + i18n::tr("）"));
                 } else {
                     onStatus(connectedTipBody(deviceName, host,
-                                              i18n::tr("已连接")));
+                                              i18n::tr("已连接"),
+                                              22,
+                                              g_takeoverActive.load()
+                                                  ? i18n::tr("接管")
+                                                  : i18n::tr("监听复制")));
                 }
             }
             // 首次连上时弹一次气泡。
@@ -4391,8 +4395,10 @@ int main(int argc, char** argv) {
             static bool once = false;
             if (once) return;
             once = true;
-            std::printf(">> 已连接（启动后 %llu ms）\n",
-                        static_cast<unsigned long long>(GetTickCount64() - tBoot));
+            std::printf(">> 已连接（启动后 %llu ms，%s）\n",
+                        static_cast<unsigned long long>(GetTickCount64() - tBoot),
+                        g_takeoverActive.load() ? i18n::tr("接管")
+                                                : i18n::tr("监听复制"));
             std::fflush(stdout);
         };
         sess.onStatus = [](const std::string& s) {
@@ -4862,7 +4868,11 @@ int main(int argc, char** argv) {
             {
                 std::string line1, line2, line3;
                 if (sess.connected.load()) {
-                    line1 = i18n::tr("已连接");
+                    // 状态行带上运行模式，与托盘提示同一套说法：
+                    // 「电脑会不会同时出声」是连接后最常被问的一句。
+                    line1 = std::string(i18n::tr("已连接")) + "  ·  " +
+                            (g_takeoverActive.load() ? i18n::tr("接管")
+                                                     : i18n::tr("监听复制"));
                     // 设备名单独一行；过长则截断，避免把菜单撑宽。
                     // ★ 必须走 truncateUtf8 —— 直接 substr 按字节切会把
                     //   中文设备名的最后一个字砍成半个，显示成「客厅 HomePod�...」。

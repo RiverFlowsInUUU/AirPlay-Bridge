@@ -49,13 +49,23 @@ inline std::string truncateUtf8(const std::string& s, std::size_t maxBytes) {
 //
 // ★ 截断按**UTF-8 字符边界**退让，不能直接 substr 字节数 —— 见 truncateUtf8。
 //   （2026-10-20 实测发现：22 字节切在「设」字中间。）
+// modeLabel 非空时拼在状态行尾：`已连接  ·  接管`。
+//
+// 为什么不另起一行：提示框已经三行（状态/名字/IP），再加一行会把
+// 常驻提示挤到预算外（szTip 128 宽字符）。拼在状态行只多几个字符，
+// 而且「已连接 · 接管」读起来本来就是一句话。
 inline std::string connectedTipBody(const std::string& deviceName,
                                     const std::string& host,
                                     const char* connectedLabel,
-                                    std::size_t maxBytes = 22) {
+                                    std::size_t maxBytes = 22,
+                                    const char* modeLabel = nullptr) {
     const std::string who = deviceName.empty() ? host : deviceName;
 
     std::string out = connectedLabel ? connectedLabel : "";
+    if (modeLabel && *modeLabel) {
+        out += "  \xC2\xB7  ";   // " · "
+        out += modeLabel;
+    }
     if (who.empty()) return out;
 
     out += '\n';

@@ -130,6 +130,8 @@ const Entry kEntries[] = {
     //   查表取第一条，英文界面会显示成 "Devices:"。所以换个不撞的 key。
     {"对端设备", "Device"},
     {"运行模式", "Mode"},
+    {"接管", "Takeover"},
+    {"监听复制", "Mirroring"},
     {"接管（电脑不出声）", "Takeover (this PC stays silent)"},
     {"监听复制（电脑同时出声）", "Mirroring (this PC also plays)"},
 
