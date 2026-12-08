@@ -215,6 +215,7 @@ const Entry kEntries[] = {
      "Capture device unavailable - check the connection or pick another one under Devices > Capture device"},
     {"连续被断开：可能另一台设备也在连同一台音箱",
      "Disconnected repeatedly - another device may be connecting to the same speaker"},
+    {"(未检测到采集设备)", "(no capture devices found)"},
 
     // ── 气泡提示（带数值的拆成前后缀两条）──
     {"已连接: ", "Connected: "},

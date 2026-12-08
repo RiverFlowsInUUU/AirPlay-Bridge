@@ -5192,6 +5192,10 @@ int main(int argc, char** argv) {
                                            cfg.captureDeviceId.empty()});
                 if (!g_captureDevices.empty())
                     capItem.children.push_back({"", 0, true, true, false});
+                else
+                    // 空子菜单看起来像「坏了」：明确说一句没有设备。
+                    capItem.children.push_back({i18n::tr("(未检测到采集设备)"),
+                                                0, false, false, false});
                 for (size_t i = 0; i < g_captureDevices.size(); ++i) {
                     TrayMenuItem d;
                     d.label = g_captureDevices[i].second.empty()
@@ -5671,6 +5675,9 @@ int main(int argc, char** argv) {
                             sess.teardown("用户手动断开");
                             tray.setConnected(false);
                             tray.setTooltip(i18n::tr("AirPlay Bridge - 已断开（手动）"));
+                            // 「被反复踢」的提示是给连接中的场景的：用户自己
+                            // 断开后它就没有意义了，必须跟着状态撤掉。
+                            tray.clearAdvice("kicked");
                             logLine("用户手动断开，暂停自动重连");
                         } else {
                             // 用户手动连接：清掉标记，恢复正常

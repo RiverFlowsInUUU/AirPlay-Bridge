@@ -29,6 +29,14 @@ constexpr UINT WM_TRAY_CALLBACK = WM_APP + 1;
 constexpr UINT_PTR kMenuPumpTimer = 0x41;
 constexpr UINT     kMenuPumpMs    = 10;
 
+// Explorer 重启后重挂托盘图标的失败重试定时器。
+//
+// TaskbarCreated 到达时 Explorer 不一定已经能接收图标（刚重启的瞬间），
+// NIM_ADD 会失败。只试一次的话图标就永久消失 —— 而托盘是本程序**唯一**的
+// 界面入口，用户只能去任务管理器杀进程。失败后每 2 秒重试，成功即停。
+constexpr UINT_PTR kTrayReaddTimer = 0x42;
+constexpr UINT     kTrayReaddMs    = 2000;
+
 // Explorer 重启后会广播这条消息（消息号是动态的，必须运行时取）。
 // 收到它要重新 Shell_NotifyIcon(NIM_ADD)，否则托盘图标永久消失。
 UINT g_taskbarCreatedMsg = 0;
@@ -305,24 +313,43 @@ struct TrayIcon::Impl {
         handler = nullptr;
     }
 
+    // 按当前图标/tooltip 重新挂上托盘图标（Explorer 重启后用）。
+    // 返回 false 表示这次没挂上，调用方要安排重试。
+    bool readdToTaskbar() {
+        if (!created || !hwnd) return false;
+        NOTIFYICONDATAW nid{};
+        nid.cbSize = sizeof(nid);
+        nid.hWnd = hwnd;
+        nid.uID = ID_TRAY_ICON;
+        nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+        nid.uCallbackMessage = WM_TRAY_CALLBACK;
+        nid.hIcon = current;
+        copyWideTrunc(nid.szTip, 128, tooltip);
+        if (!Shell_NotifyIconW(NIM_ADD, &nid)) return false;
+        haveNid = true;
+        tooltipApplied = true;   // 重建时 szTip 也带上了
+        return true;
+    }
+
+    void scheduleReadd() {
+        if (hwnd) SetTimer(hwnd, kTrayReaddTimer, kTrayReaddMs, nullptr);
+    }
+
     static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         Impl* self = reinterpret_cast<Impl*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
         // Explorer 重启：按 Impl 当前图标/tooltip 重建，不用初始 NID。
         if (g_taskbarCreatedMsg != 0 && msg == g_taskbarCreatedMsg) {
             if (self && self->created) {
-                NOTIFYICONDATAW nid{};
-                nid.cbSize = sizeof(nid);
-                nid.hWnd = hwnd;
-                nid.uID = ID_TRAY_ICON;
-                nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
-                nid.uCallbackMessage = WM_TRAY_CALLBACK;
-                nid.hIcon = self->current;
-                copyWideTrunc(nid.szTip, 128, self->tooltip);
-                if (Shell_NotifyIconW(NIM_ADD, &nid)) {
-                    self->haveNid = true;
-                    self->tooltipApplied = true;   // 重建时 szTip 也带上了
-                }
+                // 失败就定时重试：刚重启的 Explorer 可能还没准备好收图标，
+                // 只试一次会让图标永久消失（托盘是唯一入口）。
+                if (!self->readdToTaskbar()) self->scheduleReadd();
             }
+            return 0;
+        }
+        // 重挂重试：成功就停表，失败继续等下一轮。
+        if (msg == WM_TIMER && wp == kTrayReaddTimer) {
+            if (self && self->created && self->readdToTaskbar())
+                KillTimer(hwnd, kTrayReaddTimer);
             return 0;
         }
         // 系统深浅色切换：重新应用到本窗口，并清掉菜单主题缓存 ——

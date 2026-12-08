@@ -3,6 +3,24 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.134] - 2026-12-08
+
+**中文**
+
+### 修复
+
+- 资源管理器重启后若托盘图标一次没挂上，会每 2 秒自动重试，不再永久消失（托盘是程序唯一入口）。
+- 手动断开连接后，「连续被断开」的托盘提示会一并撤掉，不再留在提示里。
+- 采集设备子菜单在没有可用设备时显示「(未检测到采集设备)」，不再是一个看起来坏掉的空菜单。
+
+**English**
+
+### Fixed
+
+- If the tray icon cannot be re-added after an Explorer restart, it is retried every 2 seconds instead of disappearing for good (the tray is the app's only entry point).
+- After a manual disconnect, the "disconnected repeatedly" tray notice is cleared instead of lingering.
+- The capture-device submenu now shows "(no capture devices found)" when the list is empty, instead of looking broken.
+
 ## [1.5.133] - 2026-12-08
 
 **中文**
