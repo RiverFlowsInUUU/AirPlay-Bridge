@@ -142,6 +142,14 @@ const Entry kEntries[] = {
      "PC speakers are still muted (auto-restore failed) - please unmute them in Windows"},
     {"电脑输出曾静音，已自动解除",
      "PC output was muted and has been unmuted"},
+    {"采集端点仍是静音：本次连接很可能没有声音（请在系统音量里打开）",
+     "The capture endpoint is still muted - this connection will likely be silent (unmute it in the Windows volume mixer)"},
+    {"默认播放设备未能恢复：电脑可能没有声音，请在系统设置里改回原来的输出设备",
+     "The default playback device could not be restored - this PC may have no sound (set your output device back in Windows settings)"},
+    {"无法隔离系统声音（音频设备信息读取失败）：电脑与设备会同时出声，可稍后重连或重启程序再试",
+     "Could not isolate system audio (failed to read audio device info) - the PC and the device will both play; reconnect later or restart the app"},
+    {"无法创建托盘图标，程序将退出。\n\n常见原因：任务栏/资源管理器没有运行，或系统资源不足。\n可以稍后重试，或重启资源管理器后再打开本程序。",
+     "Could not create the tray icon, so the app will exit.\n\nCommon causes: the taskbar/Explorer is not running, or the system is low on resources.\nTry again later, or restart Explorer and reopen the app."},
 
     // ── 气泡：静音导致采不到声音，已恢复（并指路虚拟声卡） ──
     {"驱动会随静音掐掉环回：已停止本机静音（可装 VB-Cable）",

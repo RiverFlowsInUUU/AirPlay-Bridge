@@ -3,6 +3,26 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.131] - 2026-12-08
+
+**中文**
+
+### 修复
+
+- 托盘图标创建失败时程序会直接退出且毫无提示；现在会弹窗说明原因和可以尝试的办法。
+- 采集端点处于静音且自动解除失败时，托盘提示会说明本次连接很可能没有声音，并指引在系统音量里打开。
+- 默认播放设备未能恢复（异常退出后重启、或断开时回滚失败）时，托盘提示会提醒电脑可能没有声音，并指引到系统设置改回输出设备。
+- 接管因读取音频设备信息或保存恢复标记失败而没做成时，提示不再误报「未检测到虚拟声卡」，而是说明真实原因。
+
+**English**
+
+### Fixed
+
+- If the tray icon cannot be created, the app used to exit silently; it now shows a dialog with the reason and what to try.
+- When the capture endpoint is muted and could not be unmuted, the tray notice now warns that the connection will likely be silent and points to the Windows volume mixer.
+- When the default playback device could not be restored (after an abnormal exit or a failed rollback), the tray notice warns that the PC may have no sound and points to Windows sound settings.
+- Takeover failures caused by unreadable audio device information or an unsaved recovery marker no longer claim "no virtual audio cable was found"; the notice states the real cause.
+
 ## [1.5.130] - 2026-12-08
 
 **中文**

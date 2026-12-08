@@ -1,4 +1,4 @@
-﻿# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 #
 # AirPlay Bridge -- Windows 系统声音 -> AirPlay 2 (HomePod)
 #
@@ -42,7 +42,7 @@ endif()
 # 2026-10-24：同一个 PROJECT_VERSION 现在还喂给 exe 的 VERSIONINFO 资源
 # （见 src/icons/bridge.rc），资源管理器「属性 → 详细信息」才不空白。
 # 仍是单一来源 —— 资源文件里不另存一份版本号。
-project(airplay_bridge VERSION 1.5.130 LANGUAGES CXX)
+project(airplay_bridge VERSION 1.5.131 LANGUAGES CXX)
 
 if(AIRPLAY_BRIDGE_ASAN)
     add_compile_options(/fsanitize=address /Zi)

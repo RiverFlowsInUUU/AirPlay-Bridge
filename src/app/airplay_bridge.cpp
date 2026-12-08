@@ -208,6 +208,12 @@ std::atomic<bool> g_wasMutedBefore{false};
 std::atomic<bool> g_configRecoveredOnLoad{false};
 // 启动时「电脑扬声器恢复静音失败」——托盘还没建好，先记标志再补提示。
 std::atomic<bool> g_muteRestoreFailedOnLoad{false};
+// 「默认播放设备接管后未能恢复」。
+//
+// 这件事的用户视角是：电脑突然没声音了，而他不知道是谁干的。
+// 失败可能发生在启动恢复（托盘还没建好）或运行中的回滚，所以统一用一个
+// 标志：置位 = 有角色还没恢复；回滚成功时清零。主循环据此挂/撤常驻提示。
+std::atomic<bool> g_takeoverRestoreFailed{false};
 
 constexpr int kHideDeviceMenuBase    = 1600;
 constexpr int kCaptureDeviceMenuBase = 1700;
@@ -2661,6 +2667,10 @@ struct Session {
     // 本次会话没找到可用的虚拟声卡（接管失败）—— 主循环据此弹一次提示。
     // 放这里而不是直接弹：Session 里没有 tray，提示统一由主循环发。
     bool          takeoverUnavailable = false;
+    // 接管因「读不到端点快照 / 存不下恢复标记」而没做成。
+    // 与 takeoverUnavailable 分开：那类问题装虚拟声卡也修不好，
+    // 提示必须说对原因，否则用户会照着错误的指引白折腾。
+    bool          takeoverComFailed = false;
 
     std::unique_ptr<RingBuffer<int16_t>> ring;
     std::unique_ptr<RaopLoop>            loop;
@@ -3328,7 +3338,8 @@ struct Session {
         const RenderRoleSnapshot originalRoles = captureDefaultRenderRoleSnapshot();
         if (!originalRoles.complete || (originalRoles.mask & 1) == 0) {
             logLine("无法获取三角色默认端点快照，本次不执行虚拟声卡接管");
-            takeoverUnavailable = true;
+            // 这和「没装虚拟声卡」是两回事：用户按提示去装声卡也修不好。
+            takeoverComFailed = true;
             return;
         }
         auto persistPreCapture = [&](const std::string& value) -> bool {
@@ -3353,7 +3364,7 @@ struct Session {
         if (!persistPreCapture(cur)) {
             // 无法落盘恢复意图时保持本机输出，不执行切换；否则强杀窗口仍在。
             logLine("无法保存默认设备恢复意图，本次不执行虚拟声卡接管");
-            takeoverUnavailable = true;
+            takeoverComFailed = true;
             return;
         }
         savedRenderRoles = originalRoles;
@@ -3371,8 +3382,11 @@ struct Session {
                 // 否则退出/断开后没有标记，本机输出可能永久停在虚拟端点。
                 savedRenderDevice = cur;
                 g_takeoverActive.store(true);
+                g_takeoverRestoreFailed.store(true);
                 logLine("默认设备切换失败且回滚未完成，已保留恢复标记供下次启动重试");
-                takeoverUnavailable = true;
+                // 这里**不置** takeoverUnavailable：那条提示说的是「没装虚拟声卡，
+                // 电脑与设备会同时出声」，而此刻真相相反 —— 设备可能正卡在虚拟
+                // 端点、电脑没有声音。两条互相矛盾的提示同时挂着比没有更糟。
                 return;
             }
         }
@@ -3381,8 +3395,9 @@ struct Session {
                 // 内部事务报告失败，但逐角色复核仍有残留：保留完整快照。
                 savedRenderDevice = cur;
                 g_takeoverActive.store(true);
+                g_takeoverRestoreFailed.store(true);
                 logLine("默认设备切换失败且逐角色复核仍有残留，保留恢复标记");
-                takeoverUnavailable = true;
+                // 同上：残留的是「设备卡在虚拟端点」，不是「没装虚拟声卡」。
                 return;
             }
             // 所有候选都干净失败，撤销切换前的待恢复意图和内存快照。
@@ -3395,6 +3410,7 @@ struct Session {
         }
         savedRenderDevice = cur;
         g_takeoverActive.store(true);   // 见 g_takeoverActive 的说明
+        takeoverComFailed = false;     // 这次真的接管成功了，之前的失败提示作废
         // 日志写实际切到的设备名（候选里第一个命中的），不是写死的字符串。
         logLine("已接管：默认播放设备切到 " + getDefaultRenderDeviceName() +
                 "（原为 " + cur + "）");
@@ -3441,6 +3457,7 @@ struct Session {
 
         if (!restored) {
             logLine("回滚接管失败：有角色未恢复，保留完整标记供下次启动重试");
+            g_takeoverRestoreFailed.store(true);
             return false;
         }
 
@@ -3448,6 +3465,7 @@ struct Session {
         savedRenderDevice.clear();
         g_takeoverActive.store(false);
         g_preCaptureRecoveryPending.store(false);
+        g_takeoverRestoreFailed.store(false);
         if (fast) {
             // 不写盘：保留配置标记，主循环完整 teardown 会再复核并清标记。
             logLine("模态快速回滚成功，完整收尾待主循环执行");
@@ -4130,6 +4148,7 @@ int main(int argc, char** argv) {
             logLine("默认音频设备恢复完成，接管标记已清除");
         } else {
             g_preCaptureRecoveryPending.store(true);
+            g_takeoverRestoreFailed.store(true);
             logLine("默认音频设备恢复未完成，保留完整标记以便下次重试");
         }
         saveConfig(cfgPath, cfg);
@@ -4474,7 +4493,15 @@ int main(int argc, char** argv) {
     // 写「未连接」就必然有一半用户看到看不懂的字（以前是硬编码中文，
     // 英文用户首启第一眼就是中文）。连通状态由随后的 onConnected/onStatus 覆盖。
     if (!tray.create(kAppDisplayName)) {
-        std::printf("托盘图标创建失败。\n");
+        // 托盘图标建不起来 = 用户双击之后**屏幕上什么都没有**，程序看起来
+        // 像根本没启动。这里必须弹一个框说明，否则用户只能去猜是杀软拦了、
+        // 还是程序坏了。日志只有翻文件的人看得到。
+        logLine("托盘图标创建失败，无法显示界面，程序退出");
+        std::wstring tip = i18n::trw(
+            "无法创建托盘图标，程序将退出。\n\n"
+            "常见原因：任务栏/资源管理器没有运行，或系统资源不足。\n"
+            "可以稍后重试，或重启资源管理器后再打开本程序。");
+        promptUser(tip.c_str(), kAppDisplayNameW, MB_OK | MB_ICONERROR);
         CoUninitialize();
         return 1;
     }
@@ -4751,6 +4778,8 @@ int main(int argc, char** argv) {
         if (!g_mutedByUs.load() && isSystemMuted()) {
             if (setSystemMuted(false)) {
                 logLine("采集端点处于静音（环回采不到声音），已自动解除");
+                // 上一次连接解除失败留下的常驻提示到这里就过期了。
+                tray.clearAdvice("mute-unmute-failed");
                 if (!muteHealNotified) {
                     muteHealNotified = true;
                     // 不弹气泡：只进 tooltip 的常驻提示。
@@ -4759,7 +4788,15 @@ int main(int argc, char** argv) {
                 }
             } else {
                 logLine("采集端点处于静音，且解除失败 —— 本次连接大概率没有声音");
+                // 用户视角：连上了、显示已连接，但一点声音都没有。
+                // 只写日志等于没说 —— 他不知道是"电脑静音"这么简单的原因。
+                tray.setAdvice("mute-unmute-failed", i18n::tr(
+                    "采集端点仍是静音：本次连接很可能没有声音（请在系统音量里打开）"));
             }
+        } else {
+            // 静音已经不在了（用户手动打开，或本来就没静音）：上一次的提示过期。
+            // 只在失败分支清除是不够的 —— 用户自己修好之后那行会一直挂着。
+            tray.clearAdvice("mute-unmute-failed");
         }
 
         // 直连路径：skipResolve 走它；forceScan（重新扫描）不走 ——
@@ -4865,6 +4902,10 @@ int main(int argc, char** argv) {
     // false = 正常状态（网络断线仍然自动重连）。
     // 没有这个标志的话，用户点完断开 5 秒后它又自己连上了。
     bool userDisconnected = false;
+    // 默认播放设备没恢复的提示当前是否挂着（只主线程读写）。
+    bool takeoverRestoreAdviceShown = false;
+    // 接管因 COM/配置失败没做成的提示当前是否挂着（只主线程读写）。
+    bool takeoverComAdviceShown = false;
     // 后台扫描（避免阻塞托盘消息循环）
 
     while (!g_stop.load()) {
@@ -4881,6 +4922,30 @@ int main(int argc, char** argv) {
             // 不弹气泡：只进 tooltip 的常驻提示。
             tray.setAdvice("virtual-cable", i18n::tr(
                 "未检测到虚拟声卡：电脑与设备会同时出声（可装 VB-Cable）"));
+        }
+
+        // 默认播放设备没恢复：电脑现在很可能没有声音，而用户不知道原因。
+        // 这不是一次性状态 —— 之后任何一次回滚成功都会清零标志，提示跟着撤掉。
+        if (g_takeoverRestoreFailed.load() != takeoverRestoreAdviceShown) {
+            takeoverRestoreAdviceShown = g_takeoverRestoreFailed.load();
+            if (takeoverRestoreAdviceShown) {
+                tray.setAdvice("takeover-restore-failed", i18n::tr(
+                    "默认播放设备未能恢复：电脑可能没有声音，请在系统设置里改回原来的输出设备"));
+            } else {
+                tray.clearAdvice("takeover-restore-failed");
+            }
+        }
+
+        // 接管因 COM/配置读写失败而没做成：电脑与设备会同时出声（回声）。
+        // 和「没装虚拟声卡」分开说，因为解决方式完全不同（重启程序 / 重试）。
+        if (sess.takeoverComFailed != takeoverComAdviceShown) {
+            takeoverComAdviceShown = sess.takeoverComFailed;
+            if (takeoverComAdviceShown) {
+                tray.setAdvice("takeover-failed", i18n::tr(
+                    "无法隔离系统声音（音频设备信息读取失败）：电脑与设备会同时出声，可稍后重连或重启程序再试"));
+            } else {
+                tray.clearAdvice("takeover-failed");
+            }
         }
 
         tray.pump([&](TrayEvent e) {
