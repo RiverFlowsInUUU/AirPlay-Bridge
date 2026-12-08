@@ -2459,8 +2459,16 @@ void askAutoStartOnFirstRun() {
     const int r = promptUser(tip.c_str(), kAppDisplayNameW,
                               MB_YESNO | MB_SETFOREGROUND);
     if (r == IDYES) {
-        setAutoStart(true);
-        logLine("首次运行：用户选择开机自启");
+        // 用户明确要了，写不进去必须当面说：否则下次开机没自动启动，
+        // 他只会以为这个选项根本没用。
+        if (setAutoStart(true)) {
+            logLine("首次运行：用户选择开机自启");
+        } else {
+            logLine("首次运行：开启开机自启失败（注册表 Run 项不可写）");
+            const std::wstring msg = i18n::trw(
+                "无法开启开机自启（注册表不允许写入）。以后可以在托盘菜单里重试。");
+            promptUser(msg.c_str(), kAppDisplayNameW, MB_OK | MB_ICONWARNING);
+        }
     } else {
         logLine("首次运行：用户暂不开启开机自启");
     }
@@ -2507,8 +2515,13 @@ void fixAutoStartIfStale() {
     if (cur.empty()) return;
     if (_stricmp(registered.c_str(), cur.c_str()) == 0) return;
 
-    logLine("开机自启原本指向一个已不存在的文件，已更新为当前程序");
-    setAutoStart(true);
+    // 先写再报：原来先打「已更新为当前程序」再调 setAutoStart，
+    // 写失败时日志和事实相反（旧条目还在，指向已删除的文件）。
+    if (setAutoStart(true)) {
+        logLine("开机自启原本指向一个已不存在的文件，已更新为当前程序");
+    } else {
+        logLine("开机自启指向已不存在的文件，且更新失败（注册表不可写）");
+    }
 }
 
 // ---- 设备过滤与显示 ----
@@ -2680,6 +2693,9 @@ struct Session {
     // 与 takeoverUnavailable 分开：那类问题装虚拟声卡也修不好，
     // 提示必须说对原因，否则用户会照着错误的指引白折腾。
     bool          takeoverComFailed = false;
+    // 采集设备打不开 / 播放中失效。重连循环会一直重试，但用户看不到
+    // 「为什么一直连不上、该动哪里」—— 主循环据此挂常驻提示。
+    bool          captureDeviceLost = false;
 
     std::unique_ptr<RingBuffer<int16_t>> ring;
     std::unique_ptr<RaopLoop>            loop;
@@ -2874,6 +2890,7 @@ struct Session {
         // 回退默认设备时，WasapiCapture 会把原因写进 err —— 复审 R2 指出
         // 这条以前落在没人读的缓冲区里。成功也要记。
         if (captureOpened && !err.empty()) logLine(err);
+        if (captureOpened) captureDeviceLost = false;   // 采集又能打开了：提示过期
         if (!captureOpened) {
             capture.reset();   // 失败路径不留半成品
             // ★ 必须撤销接管 —— 默认设备已经切到 CABLE 了，不撤销就等于
@@ -3246,11 +3263,13 @@ struct Session {
                     logLine("采集设备在播放中失效（" +
                             std::to_string(capture->runtimeFailures()) +
                             " 次失败），断开并等待重连");
+                    captureDeviceLost = true;
                     if (onStatus) onStatus(i18n::tr("音频设备已失效"));
                 } else {
                     logLine("采集启动失败（" +
                             std::to_string(capture->startFailures()) +
                             " 次失败），断开并等待重连");
+                    captureDeviceLost = true;
                     if (onStatus) onStatus(i18n::tr("采集启动失败"));
                 }
                 running.store(false);
@@ -4611,6 +4630,10 @@ int main(int argc, char** argv) {
         //     那是他自己设的状态，不该被一个音频程序改掉。
         //  3. 恢复只看 g_mutedByUs，不受开关影响 —— 用户中途关掉开关时，
         //     已经静音的端点也必须还回去。
+        //
+        // 「没静成」的提示每次状态切换都先撤掉：连接时重新判定、断开后
+        // 它就没有意义了。只在失败分支清除是不够的（断开时根本走不到那里）。
+        tray.clearAdvice("mute-failed");
         if (ok) {
             // muteGaveUp：本次运行已经因为「静音后采不到电平」放弃过自动静音，
             // 不再重试 —— 否则会话一重建就又静上，来回抖。
@@ -4673,6 +4696,14 @@ int main(int argc, char** argv) {
                     cfg.localMutedByUs = true;
                     saveConfig(cfgPath, cfg);
                     logLine("已静音电脑扬声器（断开时自动恢复）");
+                } else if (!g_wasMutedBefore.load()) {
+                    // 开关开着却没静成：电脑会继续出声，和设备的声音叠在一起。
+                    // 原来这里**一行日志都没有**，用户只觉得「这开关没用」。
+                    logLine(muteTargetId.empty()
+                        ? "未能静音电脑扬声器：拿不到默认端点 id（跳过，避免留下无法恢复的静音）"
+                        : "未能静音电脑扬声器：系统拒绝了静音请求");
+                    tray.setAdvice("mute-failed", i18n::tr(
+                        "电脑扬声器未能静音：本次连接时电脑会继续出声（可手动关闭）"));
                 }
             }
         } else if (g_mutedByUs.load()) {
@@ -4921,6 +4952,8 @@ int main(int argc, char** argv) {
     bool takeoverComAdviceShown = false;
     // 配置保存失败的提示当前是否挂着（只主线程读写）。
     bool configSaveAdviceShown = false;
+    // 采集设备不可用的提示当前是否挂着（只主线程读写）。
+    bool captureLostAdviceShown = false;
     // 后台扫描（避免阻塞托盘消息循环）
 
     while (!g_stop.load()) {
@@ -4972,6 +5005,18 @@ int main(int argc, char** argv) {
                     "设置无法保存：本次改动重启后会丢失（请检查磁盘空间与目录权限）"));
             } else {
                 tray.clearAdvice("config-save-failed");
+            }
+        }
+
+        // 采集设备打不开或中途失效：重连循环会一直重试，但用户看不出
+        // 「为什么连不上、该动哪里」。采集恢复后（start 成功打开）自动撤掉。
+        if (sess.captureDeviceLost != captureLostAdviceShown) {
+            captureLostAdviceShown = sess.captureDeviceLost;
+            if (captureLostAdviceShown) {
+                tray.setAdvice("capture-failed", i18n::tr(
+                    "采集设备不可用：请检查设备连接，或在「设备 › 采集设备」里换一个"));
+            } else {
+                tray.clearAdvice("capture-failed");
             }
         }
 
@@ -6207,7 +6252,11 @@ int main(int argc, char** argv) {
         static int kickedStreak = 0;
         if (sess.connected.load()) {
             everConnected = true;
-            kickedStreak = 0;   // 连上了就重新计数
+            if (kickedStreak != 0) {
+                kickedStreak = 0;   // 连上了就重新计数
+                // 连上之后「可能被别的设备抢连」的提示就过期了。
+                tray.clearAdvice("kicked");
+            }
             if (!wasConnected) { connSince = now; wasConnected = true; }
             if (std::chrono::duration_cast<std::chrono::seconds>(now - connSince).count()
                     >= kBackoffResetSec)
@@ -6307,6 +6356,10 @@ int main(int argc, char** argv) {
                 ++kickedStreak;
                 if (kickedStreak == 3) {
                     logLine("连续 3 次被接收端断开：常见原因是另一台设备也在连同一台接收端");
+                    // 日志只有翻文件的人看得到，而这件事用户能自己解决
+                    // （把手机/平板从音箱上断开），必须说到界面上。
+                    tray.setAdvice("kicked", i18n::tr(
+                        "连续被断开：可能另一台设备也在连同一台音箱"));
                 }
                 // ★ 用户主动断开之后不该被任何路径连回来 —— 包括「被踢」这一支。
                 //

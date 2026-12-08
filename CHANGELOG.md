@@ -3,6 +3,28 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.133] - 2026-12-08
+
+**中文**
+
+### 修复
+
+- 首次运行时选择开机自启但注册表写入失败，会明确提示，不再静默失败。
+- 开机自启项指向已删除的程序且修复失败时，日志会如实记录，不再写「已更新」。
+- 「连接时静音电脑扬声器」没能静音时，日志说明原因，托盘提示会提醒电脑仍在出声。
+- 采集设备打不开或中途失效时，托盘提示会指引检查连接或更换采集设备。
+- 连续被音箱断开时，托盘提示会给出常见原因：另一台设备也在连同一台音箱。
+
+**English**
+
+### Fixed
+
+- If enabling auto-start fails on first run (registry not writable), the app now says so instead of failing silently.
+- When the auto-start entry points to a deleted program and repairing it fails, the log now records that accurately instead of claiming success.
+- If "mute PC speakers on connect" could not mute them, the log explains why and a tray notice warns that the PC keeps playing.
+- If the capture device cannot be opened or dies mid-playback, a tray notice points to checking the connection or choosing another capture device.
+- After repeated disconnects by the speaker, a tray notice names the common cause: another device is connecting to the same speaker.
+
 ## [1.5.132] - 2026-12-08
 
 **中文**

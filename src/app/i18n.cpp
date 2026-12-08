@@ -207,6 +207,14 @@ const Entry kEntries[] = {
      "Settings could not be saved and will be lost after a restart (check free disk space and folder permissions)"},
     {"无法自动打开浏览器，请手动访问：",
      "Could not open the browser automatically. Please open this address manually:"},
+    {"无法开启开机自启（注册表不允许写入）。以后可以在托盘菜单里重试。",
+     "Could not enable auto-start (the registry is not writable). You can retry from the tray menu later."},
+    {"电脑扬声器未能静音：本次连接时电脑会继续出声（可手动关闭）",
+     "PC speakers could not be muted - they will keep playing during this connection (mute them manually)"},
+    {"采集设备不可用：请检查设备连接，或在「设备 › 采集设备」里换一个",
+     "Capture device unavailable - check the connection or pick another one under Devices > Capture device"},
+    {"连续被断开：可能另一台设备也在连同一台音箱",
+     "Disconnected repeatedly - another device may be connecting to the same speaker"},
 
     // ── 气泡提示（带数值的拆成前后缀两条）──
     {"已连接: ", "Connected: "},
