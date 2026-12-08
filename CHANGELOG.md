@@ -3,6 +3,20 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.126] - 2026-12-08
+
+**中文**
+
+### 修复
+
+- 首次运行的语言选择：直接回车与关闭窗口都按系统语言处理，不再把英文用户带进中文界面、或把中文用户带进英文界面。
+
+**English**
+
+### Fixed
+
+- The first-run language prompt now follows the system language for Enter and for closing the dialog, instead of dropping users into the other language.
+
 ## [1.5.125] - 2026-12-08
 
 **中文**

@@ -1353,6 +1353,26 @@ if _cache_age and _menu_age:
 else:
     fail("设备列表提示阈值", "源码里找不到 kDeviceCacheMaxAgeMs / kDeviceMenuStaleMs")
 
+# ㊽ 托盘初始 tooltip 不许写死中文。
+#
+#   这一刻还没问用户选哪种语言（首启引导在托盘创建之后），写任何状态词
+#   都必然有一半用户看到看不懂的字 —— 曾经就是硬编码「AirPlay Bridge - 未连接」，
+#   英文用户首启第一眼是中文。判据：`tray.create("...")` 的实参必须是纯 ASCII。
+_tray_create = re.search(r"tray\.create\(([^)]*)\)", _cpp)
+if _tray_create:
+    _arg = _tray_create.group(1).strip()
+    if _arg.startswith('"'):
+        # 字面量：必须是纯 ASCII（中文状态词要等语言选定后才能出现）
+        if any(ord(ch) > 127 for ch in _arg):
+            fail("托盘初始文案", "tray.create(%s) 里有非 ASCII 字符 —— 此时语言还没选定" % _arg)
+        else:
+            ok("托盘初始文案", "初始 tooltip 是中性字面量（%s）" % _arg)
+    else:
+        # 常量/变量：假定它在中性化定义处（kAppDisplayName = "AirPlay Bridge"）
+        ok("托盘初始文案", "初始 tooltip 用常量（%s），不含语言相关文案" % _arg)
+else:
+    fail("托盘初始文案", "源码里找不到 tray.create(...)")
+
 # ---------------------------------------------------------------- 输出
 
 print("")

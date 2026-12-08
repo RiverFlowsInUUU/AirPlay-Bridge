@@ -2373,6 +2373,15 @@ bool autoStartDisabledBySystem() {
 // 这个弹窗**不能用 tr()** —— 问的时候语言还没定。
 // 所以正文里中英并列，用户自己挑。系统按钮是「是/否」，
 // 正文里写清哪个对应哪个，不依赖按钮文字。
+// 系统界面语言是不是中文 —— 决定首启语言弹窗的「默认按钮」与「关闭」语义。
+//
+// 只看主语言 ID（PRIMARYLANGID），繁体/简体都算中文：
+// 这里要判断的是「用户看得懂哪种」，不是具体地区。
+bool systemUiIsChinese() {
+    const LANGID lang = GetUserDefaultUILanguage();
+    return PRIMARYLANGID(lang) == LANG_CHINESE;
+}
+
 void askLanguageOnFirstRun(BridgeConfig& cfg, const std::string& cfgPath) {
     std::string msg;
     msg += "Choose the interface language.";
@@ -2392,10 +2401,22 @@ void askLanguageOnFirstRun(BridgeConfig& cfg, const std::string& cfgPath) {
     if (need > 1)
         MultiByteToWideChar(CP_UTF8, 0, msg.c_str(), -1, w.data(), need);
 
-    const int r = promptUser(w.c_str(), kAppDisplayNameW,
-                             MB_YESNO | MB_SETFOREGROUND);
-    cfg.language = (r == IDYES) ? "zh" : "en";
-    logLine("首次运行：界面语言选择为 " + cfg.language);
+    // 默认按钮跟随系统语言：中文系统默认「是」，其他默认「否」。
+    // 原来固定默认「是」—— 英文用户回车就直接进了中文界面。
+    const bool sysZh = systemUiIsChinese();
+    const UINT flags = MB_YESNO | MB_SETFOREGROUND |
+                       (sysZh ? MB_DEFBUTTON1 : MB_DEFBUTTON2);
+    const int r = promptUser(w.c_str(), kAppDisplayNameW, flags);
+
+    // 「关闭窗口 / ESC」= 用系统语言，而不是固定英文。
+    // 原来只有 IDYES 才算中文，于是中文用户误关一下就被扔进英文界面，
+    // 而他从来没选过英文。按系统语言兜底才符合「我只是关掉这个框」的意图。
+    const bool zh = (r == IDYES) ? true
+                  : (r == IDNO)  ? false
+                                 : sysZh;
+    cfg.language = zh ? "zh" : "en";
+    logLine("首次运行：界面语言选择为 " + cfg.language +
+            ((r == IDYES || r == IDNO) ? "" : "（关闭窗口，按系统语言）"));
     if (!cfgPath.empty()) saveConfig(cfgPath, cfg);
 }
 
@@ -4429,7 +4450,10 @@ int main(int argc, char** argv) {
 
     // ---- 托盘模式 ----
     TrayIcon tray;
-    if (!tray.create("AirPlay Bridge - 未连接")) {
+    // 初始 tooltip 用**中性名字**：这一刻还没问用户选哪种语言，
+    // 写「未连接」就必然有一半用户看到看不懂的字（以前是硬编码中文，
+    // 英文用户首启第一眼就是中文）。连通状态由随后的 onConnected/onStatus 覆盖。
+    if (!tray.create(kAppDisplayName)) {
         std::printf("托盘图标创建失败。\n");
         CoUninitialize();
         return 1;
