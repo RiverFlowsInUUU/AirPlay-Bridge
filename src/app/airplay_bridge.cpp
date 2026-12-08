@@ -5431,6 +5431,19 @@ int main(int argc, char** argv) {
                     saveConfig(cfgPath, cfg);
                     logLine("界面语言切换为 " + cfg.language);
                     // 菜单是每次弹出时重建的，下次打开就是新语言 —— 不用重连。
+                    //
+                    // ★ 但 tooltip 和常驻提示都是**已经翻译好的成品文本**，
+                    //   不重算就会一直留着旧语言（用户切到英文后悬停托盘仍是中文）。
+                    //   tooltip 用当前连接状态重设一次；常驻提示存的是成品字符串、
+                    //   没有"原文 → 译文"的映射，无法逐条重译，直接清掉 ——
+                    //   下次状态变化会按新语言重新设置。
+                    tray.setTooltip(sess.connected.load()
+                                        ? i18n::tr("AirPlay Bridge - 已连接")
+                                        : i18n::tr("AirPlay Bridge - 未连接"));
+                    for (const char* key : {"no-device", "mute-healed", "virtual-cable",
+                                            "mute-nosignal", "config-recovered"}) {
+                        tray.clearAdvice(key);
+                    }
                     return;
                 }
 
@@ -5631,6 +5644,14 @@ int main(int argc, char** argv) {
                         std::string about = "AirPlay Bridge";
                         about += char(10); about += char(10);
                         about += std::string(i18n::tr("版本")) + " v" + kAppVersion;
+                        // 运行模式：用户报「电脑和音箱同时响」时，这一行直接给出
+                        // 是「接管」还是「监听复制」—— 前者电脑不出声，后者会。
+                        // 原来只能靠"没装虚拟声卡"去推，还要翻日志。
+                        about += char(10);
+                        about += std::string(i18n::tr("运行模式")) + ": " +
+                                 (g_takeoverActive.load()
+                                      ? i18n::tr("接管（电脑不出声）")
+                                      : i18n::tr("监听复制（电脑同时出声）"));
                         // 已连接时补一行对端固件。
                         // 排查「连上了没声音」时，用户截这张图就够 ——
                         // 不用先教他去翻日志找 osvers。
@@ -5640,6 +5661,11 @@ int main(int argc, char** argv) {
                                      (sess.deviceName.empty() ? sess.host : sess.deviceName) +
                                      "  ·  " + sess.deviceFirmware;
                         }
+                        about += char(10); about += char(10);
+                        // 日志路径也放进来：用户要贴日志/找日志时，
+                        // 这张截图里就有位置，不必再教他点菜单。
+                        about += std::string(i18n::tr("日志")) + ": " +
+                                 appDataDir() + "bridge.log";
                         about += char(10); about += char(10);
                         about += kProjectUrl;
                         {

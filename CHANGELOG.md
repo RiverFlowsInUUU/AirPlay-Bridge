@@ -3,6 +3,28 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.127] - 2026-12-08
+
+**中文**
+
+### 修复
+
+- 切换界面语言后，托盘提示立即按新语言显示，不再残留旧语言。
+
+### 修改
+
+- 「关于」里补上运行模式（接管 / 监听复制）与日志路径。
+
+**English**
+
+### Fixed
+
+- After switching the interface language, the tray tooltip updates immediately instead of keeping the previous language.
+
+### Changed
+
+- The About dialog now shows the current mode (takeover or mirroring) and the log path.
+
 ## [1.5.126] - 2026-12-08
 
 **中文**

@@ -1373,6 +1373,24 @@ if _tray_create:
 else:
     fail("托盘初始文案", "源码里找不到 tray.create(...)")
 
+# ㊾ 切换界面语言的分支必须重设 tooltip。
+#
+#   tooltip 与常驻提示都是**已经翻译好的成品文本**，不是"看着就翻译"的。
+#   只调 setLang 不重算的话，用户切到英文后悬停托盘看到的还是中文 ——
+#   要等下一次连接状态变化才会变，而他很可能就是在确认"切成功了没有"。
+_lang_i = _cpp.find('id == MENU_LANGUAGE_EN')
+if _lang_i < 0:
+    fail("语言切换一致性", "源码里找不到语言切换分支")
+else:
+    _lang_end = _cpp.find("return;", _lang_i)
+    _lang_block = _cpp[_lang_i:_lang_end if _lang_end > _lang_i else _lang_i + 2000]
+    _missing = [x for x in ("setTooltip(", "clearAdvice(") if x not in _lang_block]
+    if _missing:
+        fail("语言切换一致性",
+             "切换分支里缺少 %s —— 界面文本会留在旧语言" % " / ".join(_missing))
+    else:
+        ok("语言切换一致性", "切换后重设 tooltip 并清掉常驻提示")
+
 # ---------------------------------------------------------------- 输出
 
 print("")

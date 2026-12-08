@@ -129,6 +129,9 @@ const Entry kEntries[] = {
     // ★ 不能只用「设备」—— 菜单里已有一条同名键（设备列表，英文是 Devices），
     //   查表取第一条，英文界面会显示成 "Devices:"。所以换个不撞的 key。
     {"对端设备", "Device"},
+    {"运行模式", "Mode"},
+    {"接管（电脑不出声）", "Takeover (this PC stays silent)"},
+    {"监听复制（电脑同时出声）", "Mirroring (this PC also plays)"},
 
     // ── 气泡：采集端点原本静音、程序自动解除 ──
     {"配置文件曾损坏，已从备份恢复（设置可能退回上次保存的状态）",
