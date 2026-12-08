@@ -3,6 +3,20 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.5.124] - 2026-12-08
+
+**中文**
+
+### 修改
+
+- 在调节窗口点「应用」但数值没有改动时，不再触发重连或写盘。
+
+**English**
+
+### Changed
+
+- Confirming a slider without changing the value no longer triggers a reconnect or a settings write.
+
 ## [1.5.123] - 2026-12-08
 
 **中文**

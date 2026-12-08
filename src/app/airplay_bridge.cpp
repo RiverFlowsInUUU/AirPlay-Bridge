@@ -5277,7 +5277,9 @@ int main(int argc, char** argv) {
                 }
                 if (id == MENU_LATENCY_CUSTOM) {
                     const int picked = showLatencyDialog(cfg.latencyMs, tray.handle());
-                    if (picked > 0) {
+                    // 值没变就不要重连：点「应用」但没动滑块是常事，
+                    // 而延迟是握手参数 —— 白重连一次就是几百毫秒断音。
+                    if (picked > 0 && picked != cfg.latencyMs) {
                         cfg.latencyMs = picked;
                         saveConfig(cfgPath, cfg);
                         logLine("延迟改为 " + std::to_string(picked) + "ms，重连生效");
@@ -5305,7 +5307,8 @@ int main(int argc, char** argv) {
                 }
                 if (id == MENU_VOLUME_CUSTOM) {
                     const int v = showVolumeDialog(cfg.volume, tray.handle());
-                    if (v >= 0) {
+                    // 值没变就什么都不做（不必写盘，也不必再发一次网络命令）。
+                    if (v >= 0 && v != cfg.volume) {
                         cfg.volume = v;
                         saveConfig(cfgPath, cfg);
                         if (sess.sender) sess.sender->setVolume(v);
@@ -5329,7 +5332,8 @@ int main(int argc, char** argv) {
                 }
                 if (id == MENU_QUALITY_CUSTOM) {
                     const int q = showQualityDialog(cfg.qualityLevel, tray.handle());
-                    if (q >= 0) {
+                    // 同上：值没变不必重连（音质要走重采样重建）。
+                    if (q >= 0 && q != cfg.qualityLevel) {
                         cfg.qualityLevel = q;
                         saveConfig(cfgPath, cfg);
                         logLine("音质档位改为 " + std::to_string(q) + "，重连生效");
@@ -5355,7 +5359,9 @@ int main(int argc, char** argv) {
                     const int picked = showStandbyDialog(cfg.standbyTenths, tray.handle());
                     // 注意是 >= 0 —— 拉到 0 表示关闭，也要存下来。
                     // 只处理 > 0 的话，用户往左拖到底会没反应。
-                    if (picked >= 0) {
+                    // 值没变则不写盘、不改状态（点「应用」但没动滑块是常事）。
+                    if (picked >= 0 && (picked != cfg.standbyTenths ||
+                                        !standbyActiveConfig(cfg))) {
                         cfg.standbyTenths = picked;
                         cfg.standbyEnabled = true;
                         saveConfig(cfgPath, cfg);

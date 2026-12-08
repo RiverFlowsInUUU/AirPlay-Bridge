@@ -1312,6 +1312,21 @@ if "## 配置文件" in _dev:
 else:
     fail("配置文档完整", "DEVELOPMENT.md 里找不到「## 配置文件」章节")
 
+# ㊻ 滑块窗口里不许出现会立刻下发网络命令的调用。
+#
+#   `setVolume` / `setLatencyMs` 背后是 RAOP 的 SET_PARAMETER 与握手参数 ——
+#   都不是本地变量。滑块拖动是 60~120 次/秒的事件，一旦在 paint/拖动路径里
+#   调到它们，就是一秒几十条 RTSP 打到接收端（详见 DECISIONS D18）。
+#   这条检查只覆盖「明显写在 dialog 里」的情况，防的是顺手加一行。
+_dlg_src = read("src/ui/latency_dialog.cpp") or ""
+_dlg_forbidden = [name for name in ("setVolume(", "setLatencyMs(", "setQualityLevel(")
+                  if name in _dlg_src]
+if _dlg_forbidden:
+    for _n in _dlg_forbidden:
+        fail("滑块不与网络直连", "latency_dialog.cpp 里出现了 %s —— 拖动会变成网络命令风暴" % _n)
+else:
+    ok("滑块不与网络直连", "对话框只负责取值，网络命令由调用方在「应用」后发一次")
+
 # ---------------------------------------------------------------- 输出
 
 print("")
